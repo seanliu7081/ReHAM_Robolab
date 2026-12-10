@@ -21,7 +21,7 @@ import time
 from collections import Counter
 
 import numpy as np
-from traceplan.contract import TraceRequest
+from traceplan.contract import TraceRequest, contact_exempt
 
 from . import config
 from .body import hand_spheres, make_arm_check, make_ik_check, payload_spheres
@@ -282,7 +282,7 @@ class TraceMotion:
     def execute(self, req, resp, snap, grip, finger):
         h = self.h
         T, tag = resp.timed, req.meta["tag"]
-        guard = StepGuard(h, snap, req, T, LADDER, ZONE)
+        guard = StepGuard(h, snap, req, T, LADDER, ZONE, contact=self._contact_entity(req, resp, snap))
         h._rec("on_plan", T.q, finger, tag, "trace")
         t = time.time()
         first = _robot_steps(h) + 1 if config.version() == "v9" and _robot_steps(h) is not None else None
@@ -323,6 +323,17 @@ class TraceMotion:
                   body=res.info["contact_body"], source=res.info["contact_localization"], points=len(patch))
         h._rec("on_map", "move:" + tag)
         return res
+
+    @staticmethod
+    def _contact_entity(req, resp, snap):
+        """The entity whose clearance the certified end waived for the fingers (TRACE's end test), or None: the guard
+        then holds the fingers to everything else by their own end floors, as the certificate does. A request
+        without ends (TRACE's own end solve) has no contact end."""
+        ends, i = getattr(req, "ends", None), getattr(resp, "end_index", None)
+        if not ends or i is None:
+            return None
+        holding = getattr(req, "holding", None)
+        return contact_exempt(snap, ends[i].entity, ends[i].approach is not None, (holding,) if holding else ())
 
     def _log_unreturned(self, req, first, exc):
         """v9 logging: exec_timed for a path that run_timed did not return from, so the step accounting sees its steps.

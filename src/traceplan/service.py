@@ -18,13 +18,14 @@ import numpy as np
 import torch
 
 from .certify import certify
-from .contract import GROUPS, TraceResponse, to_jsonable
+from .contract import GROUPS, TraceResponse, contact_exempt, to_jsonable
 from .diagnose import auto_standoff, conflict, end_window_term, look_rule, window_flag
 from .objective import LEVELS, Objective
 from .program import Program, fuse, lint, run_program_tests
-from .scene import field_distance
+from .scene import field_distance, probe_field_distance
 from .search import CFG as SEARCH
-from .search import Cand, continuation, end_test, free_end_candidates, path_seeds, score_candidates
+from .search import (Cand, contact_companions, continuation, end_test, free_end_candidates, path_seeds,
+                     score_candidates)
 from .spline import SE3Spline
 
 CFG = {"device": "cuda:0" if torch.cuda.is_available() else "cpu", "n_dense": 128, "z": 1.64, "search": {}}
@@ -103,28 +104,44 @@ class _Plan:
         return TraceResponse(self.req.request_id, result, stats=self.stats, **kw)
 
     # ------------------------------------------------------------------ compile
-    def group_clear(self, t, pose):
+    def group_clear(self, t, pose, field=field_distance):
         b = self.req.bodies
         sel = np.ones(len(b.radii), bool) if t.args["body"] == "all" else b.groups == GROUPS.index(t.args["body"])
         if not sel.any():
             return None
         x = b.centers[sel] @ pose["R"].T + pose["p"]
-        d = field_distance(self.snap, t.args.get("field"), x) if t.prim == "clearance" else support_distance(x, t.args["z"], self.snap.meta.get("table_xy"))
+        if t.prim == "clearance":
+            d = field(self.snap, t.args.get("field"), x)
+        else:
+            d = support_distance(x, t.args["z"], self.snap.meta.get("table_xy"))
         return float((d - b.radii[sel]).min())
 
-    def program(self, terms, end):
-        """Start/end clearances on the clearance terms (the zone rule), then fusion."""
+    def program(self, terms, end, contact=None):
+        """Measure the zone floors and keep contact companions that tighten an active endpoint constraint."""
+        program, flags = fuse(Program(terms, self.req.holding, self.allow), self.snap, self.svc.cfg["z"])
+        poses = {"c_start": self.start}
+        if end is not None:
+            poses["c_end"] = end
         out = []
-        for t in terms:
-            if t.prim in ("clearance", "plane_clearance"):
-                a = dict(t.args)
-                for key, pose in (("c_start", self.start), ("c_end", end)):
-                    c = None if pose is None else self.group_clear(t, pose)
-                    if c is not None:
-                        a[key] = c
-                t = replace(t, args=a)
-            out.append(t)
-        return fuse(Program(out, self.req.holding, self.allow), self.snap, self.svc.cfg["z"])
+        for t in program.terms:
+            if t.prim not in ("clearance", "plane_clearance"):
+                out.append(t)
+                continue
+            floors = {k: c for k, pose in poses.items() if (c := self.group_clear(t, pose)) is not None}
+            out.append(replace(t, args={**t.args, **floors}))
+            if contact is None or t.prim != "clearance":
+                continue
+            active = {k: c for k, c in floors.items() if c < t.args["margin"] + 0.001}
+            if not active:
+                continue
+            for u in contact_companions(t, self.req.bodies, contact):
+                # Probing a few spheres avoids building an excluded SDF for a companion we discard.
+                if any(self.group_clear(u, poses[k], probe_field_distance) > c + 1e-6 for k, c in active.items()):
+                    own = {k: self.group_clear(u, pose) for k, pose in poses.items()}
+                    out.append(replace(u, args={**u.args, **own}))
+                    if t.id in flags:
+                        flags[u.id] = flags[t.id]
+        return replace(program, terms=out), flags
 
     def candidate(self, i, e):
         a = None if e.approach is None else np.asarray(e.approach, float) / np.linalg.norm(e.approach)
@@ -145,7 +162,9 @@ class _Plan:
             s, p, q, test, ik_done = self.slide(e, R, a, s, float(slide[1]), q)
         c = Cand(i, R, p, q, a, s, e.entity, e.window, e, flag=flag)
         c.test, c.ik_done = test, ik_done
-        c.program, c.flags = self.program(list(self.req.terms) + extra, c.end())
+        held = (self.req.holding,) if self.req.holding else ()
+        c.program, c.flags = self.program(list(self.req.terms) + extra, c.end(),
+                                          contact_exempt(self.snap, e.entity, a is not None, held))
         return c
 
     def slide(self, e, R, a, s0, s_max, q):

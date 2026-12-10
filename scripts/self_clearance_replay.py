@@ -9,7 +9,9 @@ of 0 or +4 mm (the model's two "observation geometry" offsets). The chain per pa
 voxels -> traceplan.certify.certify() itself, with TRACE's Objective on the edited snapshot (dense report: clearance
 terms, slow mask), the model's arm slack as the arm check's answer, and the archived request's limits; F1.4 is the same
 call on the request an F1 harness sends (trace_limits() adds qd_max). certify() mirrors what the model does inline
-(certify.py:39-46), and each timing is checked against the model's inline retime (identical arrays).
+(certify.py:39-48), and each timing is checked against that inline retime (identical arrays). One difference from
+the model since the arm-slack fix: the model adds tube(v_min) to its arm slack, certify() does not (the arm slack
+already leaves the tube out), so where the arm binds these timings are slower than the model's.
 
 Variants (UNKNOWN voxels released; OCC never touched):
   base   archived snapshot (no release)
@@ -313,10 +315,12 @@ def work(f, deltas=(0.0, 0.004)):
             for key, req in ((dkey, rq), (dkey + "_qd", rq_f1)) if tag != "base" else ((dkey, rq),):
                 ok, cert = certify(obj, th, req, cand, arm, n=M.N_DENSE)
                 rep = obj.rep
-                # the model's inline chain (certify.py:39-46), as a check on the call above
+                # certify's chain inline (certify.py:39-48), as a check on the call above. The arm slack goes in as it
+                # is: arm_slack_model, like body.make_arm_check, already leaves the tube out (the model's own chain
+                # still adds tube(v_min) to it, the double count certify.py no longer makes)
                 term_slack = (np.min(np.stack(list(rep["slack"].values())), 0) if rep["slack"]
                               else np.full(M.N_DENSE, np.inf))
-                slack = np.minimum(term_slack, arm_sl + m["tube0"] + m["tube_k"] * m["v_min"])
+                slack = np.minimum(term_slack, arm_sl)
                 cfg = dict(cfg0, slow=rep["slow"] if rep["slow"].any() else None)
                 if key.endswith("_qd"):
                     cfg["qd_max"] = QD_MAX

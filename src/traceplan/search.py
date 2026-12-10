@@ -10,13 +10,13 @@ import heapq
 import itertools
 import math
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import numpy as np
 import torch
 from scipy.spatial import cKDTree
 
-from .contract import GROUPS, Term
+from .contract import GROUPS, Term, contact_exempt
 from .primitives import Body, EvalContext, Source, pose_tensors, residual, violation
 from .scene import coarse_occupancy, exact_distance
 from .se3 import so3_exp, so3_exp_np, so3_log_np
@@ -73,8 +73,9 @@ def end_test(snap, bodies, R, p, held=(), entity=None, contact=False):
     clear = exact_distance(snap, x, held) - r
     finger = bodies.groups == GROUPS.index("finger")
     excl = held
-    if contact and entity is not None and finger.any():
-        excl = held + (entity,)
+    exempt = contact_exempt(snap, entity, contact, held) if finger.any() else None
+    if exempt is not None:
+        excl = held + (exempt,)
         clear[finger] = exact_distance(snap, x[finger], excl) - r[finger]
     if snap.table_z is not None:
         clear = np.minimum(clear, support_distance(x, snap.table_z, snap.meta.get("table_xy")) - r)
@@ -83,11 +84,38 @@ def end_test(snap, bodies, R, p, held=(), entity=None, contact=False):
            "worst": {"group": GROUPS[int(bodies.groups[i])], "clearance": float(clear[i]), "at": x[i].copy()},
            "unseen": None}
     cu = exact_distance(snap, x, held, unknown=True) - r
-    if contact and entity is not None and finger.any():
+    if exempt is not None:
         cu[finger] = exact_distance(snap, x[finger], excl, unknown=True) - r[finger]
     j = int(np.argmin(cu))
     if cu[j] < 0.0 and cu[j] < clear[j] - 1e-6:
         out["unseen"] = {"group": GROUPS[int(bodies.groups[j])], "depth": float(-cu[j]), "at": x[j].copy()}
+    return out
+
+
+def contact_companions(term, bodies, entity):
+    """Zone-rule companions of a clearance term at a contact end whose fingers end_test lets touch `entity`
+    (TraceService.program). The zone rule lowers a term's margin near the end to its end clearance c_end minus 1 mm
+    against everything in its field. With the fingers in the term, c_end can be their overlap with the entity, which
+    would let the fingers (and, in a whole-body term, every group) cut into any other obstacle near the end by as
+    much. The companions hold the fingers against the same field without the entity, and in a whole-body term each
+    other group by itself, each with its own start and end clearances. The term itself keeps the fingers' floor
+    toward the entity, which bounds them there as before. A field of one entity only gets none. args["parent"]
+    names the term, so a conflict quote names a request term (diagnose.quote_entry)."""
+    if term.prim != "clearance":
+        return []
+    f = term.args.get("field") or {}
+    body = term.args.get("body")
+    groups = np.asarray(bodies.groups)
+    if f.get("only") is not None or entity in f.get("exclude", ()) or body not in ("finger", "all") \
+            or not (groups == GROUPS.index("finger")).any():
+        return []
+    common = {k: v for k, v in term.args.items() if k not in ("c_start", "c_end")}
+    common["parent"] = term.id
+    out = [replace(term, id=f"{term.id}_except_{entity}",
+                   args=dict(common, body="finger", field=dict(f, exclude=list(f.get("exclude", ())) + [entity])))]
+    if body == "all":
+        out += [replace(term, id=f"{term.id}_{g}", args=dict(common, body=g)) for g in GROUPS
+                if g != "finger" and (groups == GROUPS.index(g)).any()]
     return out
 
 

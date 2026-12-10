@@ -148,6 +148,63 @@ def field_distance(snap, spec, pts):
     return trilinear_np(snap, field_grid(snap, spec), pts)
 
 
+def _probe_sdf_corners(mask, corners, res):
+    """The unblurred SDF at a few voxel centres, in the same float32 arithmetic as sdf_grid."""
+    inside = mask[tuple(corners.T)]
+    distance = np.empty(len(corners), np.float32)
+    for solid in (False, True):
+        pending = np.flatnonzero(inside == solid)
+        radius = 4
+        while len(pending):
+            pts = corners[pending]
+            lo = np.maximum(pts.min(axis=0) - radius, 0)
+            hi = np.minimum(pts.max(axis=0) + radius + 1, mask.shape)
+            crop = mask[tuple(slice(a, b) for a, b in zip(lo, hi))]
+            targets = np.argwhere(crop != solid)
+            if len(targets):
+                d = cKDTree(targets).query(pts - lo)[0]
+                # An omitted voxel is farther than radius from every queried corner.
+                done = (d <= radius) | (crop.shape == mask.shape)
+                distance[pending[done]] = d[done]
+                pending = pending[~done]
+            elif crop.shape == mask.shape:
+                # A fully occupied grid has no free voxel. scipy's EDT measures to (-1, 0, 0)
+                # in this case, while the GPU EDT returns infinity.
+                distance[pending] = np.linalg.norm(pts + [1, 0, 0], axis=1) if CFG["device"] is None else np.inf
+                break
+            radius *= 2
+    return np.where(inside, -distance, distance - 1) * res
+
+
+def probe_field_distance(snap, spec, pts):
+    """Certificate distances at endpoint spheres, without building an SDF for a prospective companion."""
+    spec = spec or {}
+    exclude, only, unknown = tuple(sorted(spec.get("exclude", ()))), spec.get("only"), bool(spec.get("unknown"))
+    if snap.exact is not None and only is None and not unknown:
+        return exact_distance(snap, pts, spec.get("exclude", ()))
+    grid = _cache(snap).get(("sdf", exclude, only, unknown))
+    if grid is not None:
+        return trilinear_np(snap, grid, pts)
+
+    pts = np.asarray(pts, float).reshape(-1, 3)
+    below = pts[:, 2] < snap.origin[2] + snap.shape[2] * snap.res
+    out = np.full(len(pts), CFG["open_air"], float)
+    if below.any():
+        mask = field_mask(snap, exclude, only, unknown)
+        if not mask.any():
+            out[below] = np.float32(CFG["open_air"])
+            return out
+        idx = (pts[below] - snap.origin) / snap.res - 0.5
+        offsets = np.indices((2, 2, 2)).reshape(3, 8).T
+        corners = np.floor(idx).astype(int)[:, None, :] + offsets
+        corners = np.unique(np.clip(corners, 0, np.asarray(mask.shape) - 1).reshape(-1, 3), axis=0)
+        lo = corners.min(axis=0)
+        patch = np.empty(corners.max(axis=0) - lo + 1, float)
+        patch[tuple((corners - lo).T)] = _probe_sdf_corners(mask, corners, snap.res)
+        out[below] = ndimage.map_coordinates(patch, (idx - lo).T, order=1, mode="nearest")
+    return out
+
+
 def coarse_occupancy(snap, inflate, res=0.02):
     """Bool grid (coarse voxel (ijk) centred at origin + (ijk + 0.5) res) of cells whose centre is closer than
     `inflate` to occupied or unknown space or to the table plane: the A* seeding grid."""

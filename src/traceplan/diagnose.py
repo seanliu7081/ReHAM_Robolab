@@ -58,8 +58,9 @@ def quote_entry(term, row):
     else:
         value = term.args.get("param0", term.args[param])
         needed = value + spec.sign * row["r_max"]
-    out = {"term": term.id, "prim": term.prim, "level": term.level, "relax_to": term.relax_to, "param": param,
-           "value": value, "needed": needed, "unit": unit}
+    # a zone-rule companion (search.contact_companions) is quoted as the request term it holds for
+    out = {"term": term.args.get("parent", term.id), "prim": term.prim, "level": term.level,
+           "relax_to": term.relax_to, "param": param, "value": value, "needed": needed, "unit": unit}
     if row.get("at_x") is not None:                       # where the term binds (the caller can look there)
         out["at"] = np.round(np.asarray(row["at_x"], float), 4).tolist()
     return out

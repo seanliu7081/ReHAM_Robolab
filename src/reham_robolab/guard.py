@@ -108,12 +108,20 @@ class ContactDetector:
 class StepGuard:
     """Per-step guard of one certified execution (built from its request, snapshot and timed path)."""
 
-    def __init__(self, h, snap, req, timed, ladder, zone, cfg=GUARD):
+    def __init__(self, h, snap, req, timed, ladder, zone, cfg=GUARD, contact=None):
+        """contact: the entity whose clearance the certified end waived for the fingers (contract.contact_exempt).
+        The fingers then get a second check without it, with its own end floors, as the certificate's zone-rule
+        companions (traceplan.search.contact_companions): the fingers' overlap with the entity, which floors their
+        check with everything near the end, no longer floors their distance to anything else."""
         self.rm, self.exact, self.zone, self.cfg = h.rm, snap.exact, zone, cfg
         self.arm_exact = getattr(snap, "upstream_exact", self.exact)
         b = req.bodies
         self.c, self.r, self.g = b.centers, b.radii, b.groups
         self.names = [GROUPS[i] for i in np.unique(self.g)]
+        self.contact = contact if "finger" in self.names else None
+        self.base = {n: n for n in self.names}          # check name -> the group whose guard distances it uses
+        if self.contact is not None:
+            self.base[f"finger_except_{self.contact}"] = "finger"
         self.arm = self.rm.points.group == 0
         self.pr = h.checker.pr[self.arm]
         self.tz, self.table_xy = snap.table_z, snap.meta.get("table_xy")
@@ -138,6 +146,10 @@ class StepGuard:
         cs = self._exact(x) - self.r
         zs = support_distance(x, self.tz, self.table_xy) - self.r
         out = {n: (cs[self.g == GROUPS.index(n)].min(), zs[self.g == GROUPS.index(n)].min()) for n in self.names}
+        if self.contact is not None:            # the fingers without the waived entity (table: checked above)
+            f = self.g == GROUPS.index("finger")
+            out[f"finger_except_{self.contact}"] = ((self.exact(x[f], (self.contact,), False) - self.r[f]).min(),
+                                                    np.inf)
         W = self.rm.points_world(self.rm.full_q(np.asarray(q, float)[None, :7]), groups=[0])[0]
         out["arm"] = ((self.arm_exact(W, (), False) - self.pr).min(), (support_distance(W, self.tz, self.table_xy) - 0.5 * self.pr).min())
         return out
@@ -155,7 +167,8 @@ class StepGuard:
             return {"group": "joint_limit", "clearance": float(jgap - jneed), "need": 0.0}
         cur = self._clear(Rs[0], ps[0], q)
         for n, (cs, zs) in cur.items():
-            for val, need, j in ((cs, self.guard[n], 0), (zs, self.plane[n], 1)):
+            g = self.base.get(n, n)
+            for val, need, j in ((cs, self.guard[g], 0), (zs, self.plane[g], 1)):
                 if near[0]:
                     need = min(need, self.at_ends[0][n][j] - 0.001)
                 if near[1]:

@@ -38,8 +38,8 @@ def certify(obj, theta_1, req, cand, arm_check, n=128):
         return False, cert
     m, lim = req.margins, req.limits
     slack = np.min(np.stack(list(rep["slack"].values())), 0) if rep["slack"] else np.full(n, np.inf)
-    if arm.clearance is not None:          # arm clearance comes minus guard + tube(v_min) + perception
-        slack = np.minimum(slack, np.asarray(arm.clearance, float) + m["tube0"] + m["tube_k"] * m["v_min"])
+    if arm.clearance is not None:          # the arm's slack, like the terms': clearance minus guard + perception
+        slack = np.minimum(slack, np.asarray(arm.clearance, float))
     cfg = {k: m[k] for k in ("tube0", "tube_k", "v_min") + tuple(k for k in ("tube_w", "w_min") if k in m)}
     cfg.update({k: lim[k] for k in ("v_max", "a_max", "w_max", "dt", "v_slow")})
     if lim.get("qd_max") is not None:      # joint-speed limit, only in requests from a v9 F1 harness (F1.4)

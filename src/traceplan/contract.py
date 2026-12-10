@@ -177,6 +177,15 @@ class EndCandidate:
     R_path: np.ndarray | None = None
 
 
+def contact_exempt(snap, entity, contact, held=()):
+    """The entity whose clearance an end waives for the fingers, or None: at a contact end (`contact`: the end has an
+    approach axis) its named entity, when the snapshot knows it (fields select it by label) and it is not held. One
+    rule for TRACE's end test and zone floors (search.end_test, search.contact_companions) and the harness's guard."""
+    if not contact or entity is None or entity in tuple(held) or entity not in snap.entities:
+        return None
+    return entity
+
+
 @dataclass
 class TraceRequest:
     """One contact-free segment. `terms` are fully resolved (the harness's level table has already turned named
@@ -217,7 +226,9 @@ class ArmResult:
     reason: str | None = None      # "joint_limit" | "unreachable" | "arm_clearance" | "discontinuous"
     at_t: float | None = None      # path parameter of the first failure
     min_clearance: float | None = None
-    clearance: np.ndarray | None = None   # (N,) per-sample arm clearance minus margin (for retiming), optional
+    # (N,) per-sample arm slack for retiming, optional: clearance minus guard + perception, like the dense report's
+    # slack of the hand groups. Not minus the tube: the retimer fits the tube tube0 + tube_k v into the slack itself
+    clearance: np.ndarray | None = None
     detail: dict | None = None            # typed reason: {"joint", "q"} | {"at", "clearance"} | {"err_p", "err_r"}
 
 # arm_check(R (N,3,3), p (N,3), s (N,) path parameter in [0,1], q_ref (N,7)) -> ArmResult

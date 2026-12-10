@@ -128,13 +128,25 @@ def _ctx(sp, theta, ts, body, src, approach, holding, allow, xf=None):
                        pose_tensors(Rg, pg, approach, f64, "cpu"), holding, allow)
 
 
+def _request_findings(terms, findings):
+    """Quote each failed test once per request term, including failures from its contact companions."""
+    if not findings:
+        return findings
+    parent = {t.id: t.args.get("parent", t.id) for t in terms}
+    unique = {}
+    for finding in findings:
+        term = parent[finding["term"]]
+        unique.setdefault((finding["test"], term), dict(finding, term=term))
+    return list(unique.values())
+
+
 def run_program_tests(program, snap, make_spline, bodies, rng, approach=None):
     """[{test, term, detail}] from lint, range, theta-dependence, invariance and start feasibility (§7.1).
     make_spline() -> a float64 CPU SE3Spline from the start to the (first) end with a free end, so terminal terms
     can depend on theta; approach: that end's approach axis (for "approach" references)."""
     found = lint(program.terms, snap)
     if found:
-        return found
+        return _request_findings(program.terms, found)
     f64, c = torch.float64, CFG
     sp, ts = make_spline(), np.linspace(0.0, 1.0, c["n_eval"])
     body, hold, allow = Body(bodies, "cpu", f64), bool(program.holding), program.allow_contact
@@ -204,4 +216,4 @@ def run_program_tests(program, snap, make_spline, bodies, rng, approach=None):
             v = float(violation(residual(ctx, t)[0], t.shape, t.args.get("sigma_accept", t.sigma))[0])
             if v > 1.0:
                 found.append(_f("start_feasibility", t.id, f"violated at the start pose ({v:.2f} tolerances)"))
-    return found
+    return _request_findings(program.terms, found)
