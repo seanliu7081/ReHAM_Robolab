@@ -1,0 +1,2951 @@
+{
+ "run": "runs/robolab120_baseline_seed0",
+ "cases": [
+  {
+   "task": "BagelsOnPlateTask",
+   "step": 669,
+   "v8_reason": "target_exceeds_profile_envelope",
+   "v8_ok": false,
+   "chosen_skill": "move_to_pose",
+   "chosen_profile": "contact",
+   "transit_step": 669,
+   "nominal_xyz_m": [
+    0.328,
+    0.084,
+    0.1
+   ],
+   "approach": [
+    0.028610500610068715,
+    0.01926505908097784,
+    -0.9994049713471751
+   ],
+   "approach_from": "transit_start_pose",
+   "standoff_m": 0.02,
+   "start_xyz_m": [
+    0.3274752519060748,
+    0.08336439051863898,
+    0.11991796885486711
+   ],
+   "start_hand_wxyz": [
+    0.014153363177702358,
+    0.013729371777722571,
+    0.9997569098554763,
+    0.009864474521135815
+   ],
+   "candidates": [
+    {
+     "skill": "move_to_pose",
+     "xyz_m": [
+      0.328,
+      0.084,
+      0.039
+     ],
+     "quaternion_wxyz": null,
+     "profile": "contact",
+     "gripper": "keep"
+    }
+   ]
+  },
+  {
+   "task": "BananaThenRubiksCubeTask",
+   "step": 808,
+   "v8_reason": "arrived",
+   "v8_ok": true,
+   "chosen_skill": "move_to_pose",
+   "chosen_profile": "contact",
+   "transit_step": 736,
+   "nominal_xyz_m": [
+    0.441,
+    0.103,
+    0.177
+   ],
+   "approach": [
+    -0.003109933751981083,
+    0.0008794666004344274,
+    -0.9999947774116409
+   ],
+   "approach_from": "transit_start_pose",
+   "standoff_m": 0.02,
+   "start_xyz_m": [
+    0.44213083914464035,
+    0.10247689212110447,
+    0.1974308281667892
+   ],
+   "start_hand_wxyz": [
+    -0.00017809338035231525,
+    0.7080626585540533,
+    0.706149359692417,
+    0.000567142048753263
+   ],
+   "candidates": [
+    {
+     "skill": "move_to_pose",
+     "xyz_m": [
+      0.441,
+      0.103,
+      0.119
+     ],
+     "quaternion_wxyz": null,
+     "profile": "contact",
+     "gripper": "keep"
+    }
+   ]
+  },
+  {
+   "task": "BananasOutOfBinTask",
+   "step": 915,
+   "v8_reason": "target_exceeds_profile_envelope",
+   "v8_ok": false,
+   "chosen_skill": "move_to_pose",
+   "chosen_profile": "contact",
+   "transit_step": 915,
+   "nominal_xyz_m": [
+    0.546,
+    -0.251,
+    0.208
+   ],
+   "approach": [
+    0.0,
+    0.0,
+    -1.0
+   ],
+   "approach_from": "request",
+   "standoff_m": 0.03,
+   "start_xyz_m": [
+    0.5456349832470894,
+    -0.2513712068880138,
+    0.23815370840191635
+   ],
+   "start_hand_wxyz": [
+    0.0001011708821897233,
+    -0.4496186166586882,
+    0.8932206271019512,
+    -2.5258212567053912e-05
+   ],
+   "candidates": [
+    {
+     "skill": "move_to_pose",
+     "xyz_m": [
+      0.546,
+      -0.251,
+      0.144
+     ],
+     "quaternion_wxyz": null,
+     "profile": "contact",
+     "gripper": "keep"
+    }
+   ]
+  },
+  {
+   "task": "BananasOutOfBinTask",
+   "step": 1337,
+   "v8_reason": "no_path",
+   "v8_ok": false,
+   "chosen_skill": "move_to_pose",
+   "chosen_profile": "contact",
+   "transit_step": 1337,
+   "nominal_xyz_m": [
+    0.37,
+    0.18,
+    0.178
+   ],
+   "approach": [
+    -0.016046083007676345,
+    0.012531179011929832,
+    -0.9997927249048584
+   ],
+   "approach_from": "transit_start_pose",
+   "standoff_m": 0.03,
+   "start_xyz_m": [
+    0.36950996417240994,
+    0.18068067994290318,
+    0.20828948033945305
+   ],
+   "start_hand_wxyz": [
+    -0.005144436168394565,
+    -0.44837993651648295,
+    0.8937302030459618,
+    0.013239768480140014
+   ],
+   "candidates": [
+    {
+     "skill": "move_to_pose",
+     "xyz_m": [
+      0.37,
+      0.18,
+      0.105
+     ],
+     "quaternion_wxyz": null,
+     "profile": "contact",
+     "gripper": "keep"
+    },
+    {
+     "skill": "move_to_pose",
+     "xyz_m": [
+      0.37,
+      0.18,
+      0.115
+     ],
+     "quaternion_wxyz": null,
+     "profile": "transit",
+     "gripper": "keep"
+    }
+   ]
+  },
+  {
+   "task": "BlackItemsInBinTask",
+   "step": 161,
+   "v8_reason": "target_exceeds_profile_envelope",
+   "v8_ok": false,
+   "chosen_skill": "move_to_pose",
+   "chosen_profile": "contact",
+   "transit_step": 161,
+   "nominal_xyz_m": [
+    0.336,
+    -0.304,
+    0.108
+   ],
+   "approach": [
+    0.0,
+    0.0,
+    -1.0
+   ],
+   "approach_from": "request",
+   "standoff_m": 0.03,
+   "start_xyz_m": [
+    0.335840947185974,
+    -0.3040916626185184,
+    0.13810605016421482
+   ],
+   "start_hand_wxyz": [
+    -0.00013294324756528712,
+    -0.706908015906353,
+    0.7073054750388585,
+    -6.598098880538515e-05
+   ],
+   "candidates": [
+    {
+     "skill": "move_to_pose",
+     "xyz_m": [
+      0.336,
+      -0.304,
+      0.042
+     ],
+     "quaternion_wxyz": null,
+     "profile": "contact",
+     "gripper": "keep"
+    }
+   ]
+  },
+  {
+   "task": "BlackItemsInBinTask",
+   "step": 1130,
+   "v8_reason": "target_exceeds_profile_envelope",
+   "v8_ok": false,
+   "chosen_skill": "move_to_pose",
+   "chosen_profile": "contact",
+   "transit_step": 1130,
+   "nominal_xyz_m": [
+    0.328,
+    -0.332,
+    0.105
+   ],
+   "approach": [
+    0.0,
+    0.0,
+    -1.0
+   ],
+   "approach_from": "request",
+   "standoff_m": 0.03,
+   "start_xyz_m": [
+    0.32826138053775217,
+    -0.3320542228760009,
+    0.13507573296704126
+   ],
+   "start_hand_wxyz": [
+    6.906445118860265e-05,
+    -0.758189607121168,
+    0.6520341359272198,
+    -2.1660894802145447e-05
+   ],
+   "candidates": [
+    {
+     "skill": "move_to_pose",
+     "xyz_m": [
+      0.328,
+      -0.332,
+      0.036
+     ],
+     "quaternion_wxyz": null,
+     "profile": "contact",
+     "gripper": "keep"
+    }
+   ]
+  },
+  {
+   "task": "BlockStackingOrderAgnosticTask",
+   "step": 436,
+   "v8_reason": "target_exceeds_profile_envelope",
+   "v8_ok": false,
+   "chosen_skill": "move_to_pose",
+   "chosen_profile": "contact",
+   "transit_step": 436,
+   "nominal_xyz_m": [
+    0.471,
+    0.109,
+    0.115
+   ],
+   "approach": [
+    0.0,
+    0.0,
+    -1.0
+   ],
+   "approach_from": "request",
+   "standoff_m": 0.03,
+   "start_xyz_m": [
+    0.46812146406506083,
+    0.12073638543415871,
+    0.14503542328153712
+   ],
+   "start_hand_wxyz": [
+    4.327947544022941e-05,
+    -0.012518036787400447,
+    0.9999216453236718,
+    9.750774873776627e-06
+   ],
+   "candidates": [
+    {
+     "skill": "move_to_pose",
+     "xyz_m": [
+      0.471,
+      0.109,
+      0.041
+     ],
+     "quaternion_wxyz": [
+      0.0,
+      0.0,
+      1.0,
+      0.0
+     ],
+     "profile": "contact",
+     "gripper": "keep"
+    }
+   ]
+  },
+  {
+   "task": "BlockStackingSpecifiedOrderTask",
+   "step": 1331,
+   "v8_reason": "arrived",
+   "v8_ok": true,
+   "chosen_skill": "move_to_pose",
+   "chosen_profile": "contact",
+   "transit_step": 1291,
+   "nominal_xyz_m": [
+    0.367,
+    -0.174,
+    0.232
+   ],
+   "approach": [
+    0.0,
+    0.0,
+    -1.0
+   ],
+   "approach_from": "request",
+   "standoff_m": 0.02,
+   "start_xyz_m": [
+    0.36704510000260887,
+    -0.1749880985154088,
+    0.25162665944496543
+   ],
+   "start_hand_wxyz": [
+    -0.0005249996679432472,
+    -0.0004692373952801944,
+    0.9999926897542736,
+    -0.0037582748208046185
+   ],
+   "candidates": [
+    {
+     "skill": "move_to_pose",
+     "xyz_m": [
+      0.367,
+      -0.174,
+      0.187
+     ],
+     "quaternion_wxyz": [
+      0.0,
+      0.0,
+      1.0,
+      0.0
+     ],
+     "profile": "contact",
+     "gripper": "keep"
+    }
+   ]
+  },
+  {
+   "task": "BlocksInBinTask",
+   "step": 762,
+   "v8_reason": "target_exceeds_profile_envelope",
+   "v8_ok": false,
+   "chosen_skill": "move_to_pose",
+   "chosen_profile": "contact",
+   "transit_step": 762,
+   "nominal_xyz_m": [
+    0.417,
+    0.072,
+    0.113
+   ],
+   "approach": [
+    0.0,
+    0.0,
+    -1.0
+   ],
+   "approach_from": "request",
+   "standoff_m": 0.03,
+   "start_xyz_m": [
+    0.4169624116109003,
+    0.07224813137616408,
+    0.1430247293297195
+   ],
+   "start_hand_wxyz": [
+    -2.261413580101363e-06,
+    -0.0003854949840294313,
+    0.9999999256942471,
+    -5.902923582366942e-08
+   ],
+   "candidates": [
+    {
+     "skill": "move_to_pose",
+     "xyz_m": [
+      0.417,
+      0.072,
+      0.04
+     ],
+     "quaternion_wxyz": [
+      0.0,
+      0.0,
+      1.0,
+      0.0
+     ],
+     "profile": "contact",
+     "gripper": "keep"
+    }
+   ]
+  },
+  {
+   "task": "BlocksInBinTask",
+   "step": 1316,
+   "v8_reason": "target_exceeds_profile_envelope",
+   "v8_ok": false,
+   "chosen_skill": "move_to_pose",
+   "chosen_profile": "contact",
+   "transit_step": 1316,
+   "nominal_xyz_m": [
+    0.335,
+    0.392,
+    0.111
+   ],
+   "approach": [
+    0.0,
+    0.0,
+    -1.0
+   ],
+   "approach_from": "request",
+   "standoff_m": 0.03,
+   "start_xyz_m": [
+    0.33438456771458247,
+    0.3923246655484972,
+    0.14117225305053843
+   ],
+   "start_hand_wxyz": [
+    0.00011963384164816003,
+    -0.0007203718967719029,
+    0.9999997319116533,
+    5.4117427671457056e-05
+   ],
+   "candidates": [
+    {
+     "skill": "move_to_pose",
+     "xyz_m": [
+      0.335,
+      0.392,
+      0.039
+     ],
+     "quaternion_wxyz": null,
+     "profile": "contact",
+     "gripper": "keep"
+    }
+   ]
+  },
+  {
+   "task": "BlocksInBinTask",
+   "step": 1857,
+   "v8_reason": "segment_stall",
+   "v8_ok": false,
+   "chosen_skill": "move_relative",
+   "chosen_profile": "contact",
+   "transit_step": 1754,
+   "nominal_xyz_m": [
+    0.563,
+    -0.171,
+    0.169
+   ],
+   "approach": [
+    0.0,
+    0.0,
+    -1.0
+   ],
+   "approach_from": "request",
+   "standoff_m": 0.02,
+   "start_xyz_m": [
+    0.5637706283333606,
+    -0.16783976782557616,
+    0.1892570697401005
+   ],
+   "start_hand_wxyz": [
+    0.0015099466221604038,
+    -0.0011638116507139819,
+    0.9999769266882647,
+    0.006520099288575674
+   ],
+   "candidates": [
+    {
+     "skill": "move_relative",
+     "xyz_m": [
+      0.0,
+      0.0,
+      -0.075
+     ],
+     "quaternion_wxyz": null,
+     "profile": "contact",
+     "gripper": "keep"
+    }
+   ]
+  },
+  {
+   "task": "BlocksInBinTask",
+   "step": 2096,
+   "v8_reason": "target_exceeds_profile_envelope",
+   "v8_ok": false,
+   "chosen_skill": "move_to_pose",
+   "chosen_profile": "contact",
+   "transit_step": 2096,
+   "nominal_xyz_m": [
+    0.405,
+    0.423,
+    0.1
+   ],
+   "approach": [
+    0.0,
+    0.0,
+    -1.0
+   ],
+   "approach_from": "request",
+   "standoff_m": 0.03,
+   "start_xyz_m": [
+    0.40470988872409003,
+    0.42310768478982064,
+    0.13010267758338676
+   ],
+   "start_hand_wxyz": [
+    1.083692593650817e-06,
+    -0.0002731820078808415,
+    0.9999999607542231,
+    6.214473698971994e-05
+   ],
+   "candidates": [
+    {
+     "skill": "move_to_pose",
+     "xyz_m": [
+      0.405,
+      0.423,
+      0.048
+     ],
+     "quaternion_wxyz": null,
+     "profile": "contact",
+     "gripper": "keep"
+    }
+   ]
+  },
+  {
+   "task": "ClampInRightBinTask",
+   "step": 764,
+   "v8_reason": "arrived",
+   "v8_ok": true,
+   "chosen_skill": "move_relative",
+   "chosen_profile": "contact",
+   "transit_step": 705,
+   "nominal_xyz_m": [
+    0.64,
+    -0.265,
+    0.33
+   ],
+   "approach": [
+    -0.10628093952743833,
+    0.05244464425207654,
+    -0.9929521243153863
+   ],
+   "approach_from": "transit_start_pose",
+   "standoff_m": 0.02,
+   "start_xyz_m": [
+    0.641747488829443,
+    -0.2647564700054113,
+    0.3509446018550486
+   ],
+   "start_hand_wxyz": [
+    -0.04188630470447385,
+    -0.3119797587388337,
+    0.9481588173635787,
+    0.0436923868787568
+   ],
+   "candidates": [
+    {
+     "skill": "move_relative",
+     "xyz_m": [
+      -0.05,
+      -0.028,
+      0.0
+     ],
+     "quaternion_wxyz": null,
+     "profile": "contact",
+     "gripper": "keep"
+    }
+   ]
+  },
+  {
+   "task": "CleanUpToysTask",
+   "step": 1453,
+   "v8_reason": "arrived",
+   "v8_ok": true,
+   "chosen_skill": "move_to_pose",
+   "chosen_profile": "transit",
+   "transit_step": 1429,
+   "nominal_xyz_m": [
+    0.484,
+    0.023,
+    0.15
+   ],
+   "approach": [
+    0.0,
+    0.0,
+    -1.0
+   ],
+   "approach_from": "request",
+   "standoff_m": 0.03,
+   "start_xyz_m": [
+    0.48401929887112016,
+    0.023007545729990978,
+    0.17997909446365767
+   ],
+   "start_hand_wxyz": [
+    -2.557763518173988e-05,
+    0.9999999932131876,
+    0.00011330567215323148,
+    -9.012996699561239e-06
+   ],
+   "candidates": [
+    {
+     "skill": "move_to_pose",
+     "xyz_m": [
+      0.484,
+      0.023,
+      0.111
+     ],
+     "quaternion_wxyz": null,
+     "profile": "transit",
+     "gripper": "keep"
+    }
+   ]
+  },
+  {
+   "task": "CleanUpToysTask",
+   "step": 3058,
+   "v8_reason": "target_exceeds_profile_envelope",
+   "v8_ok": false,
+   "chosen_skill": "move_to_pose",
+   "chosen_profile": "contact",
+   "transit_step": 3058,
+   "nominal_xyz_m": [
+    0.597,
+    0.093,
+    0.122
+   ],
+   "approach": [
+    -0.001667655203606903,
+    -0.030440991577594653,
+    -0.9995351744475504
+   ],
+   "approach_from": "transit_start_pose",
+   "standoff_m": 0.03,
+   "start_xyz_m": [
+    0.5970671429063265,
+    0.09417701306590442,
+    0.15187954874632506
+   ],
+   "start_hand_wxyz": [
+    0.015192676894357063,
+    0.9998304173910993,
+    0.010354210366037881,
+    -0.0010532597113786445
+   ],
+   "candidates": [
+    {
+     "skill": "move_to_pose",
+     "xyz_m": [
+      0.597,
+      0.093,
+      0.043
+     ],
+     "quaternion_wxyz": null,
+     "profile": "contact",
+     "gripper": "keep"
+    }
+   ]
+  },
+  {
+   "task": "CleanUpToysTask",
+   "step": 4290,
+   "v8_reason": "target_exceeds_profile_envelope",
+   "v8_ok": false,
+   "chosen_skill": "move_to_pose",
+   "chosen_profile": "contact",
+   "transit_step": 4290,
+   "nominal_xyz_m": [
+    0.406,
+    0.42,
+    0.096
+   ],
+   "approach": [
+    0.027183036798061125,
+    0.004824108469926574,
+    -0.9996188325996593
+   ],
+   "approach_from": "transit_start_pose",
+   "standoff_m": 0.03,
+   "start_xyz_m": [
+    0.40475010442027387,
+    0.4200356989941361,
+    0.12603133117376222
+   ],
+   "start_hand_wxyz": [
+    0.007814385435646009,
+    0.7059008950441947,
+    0.7081777500316148,
+    0.011275465233314576
+   ],
+   "candidates": [
+    {
+     "skill": "move_to_pose",
+     "xyz_m": [
+      0.406,
+      0.42,
+      0.041
+     ],
+     "quaternion_wxyz": null,
+     "profile": "contact",
+     "gripper": "keep"
+    }
+   ]
+  },
+  {
+   "task": "ClearOrganicObjectsTask",
+   "step": 881,
+   "v8_reason": "arrived",
+   "v8_ok": true,
+   "chosen_skill": "move_to_pose",
+   "chosen_profile": "contact",
+   "transit_step": 827,
+   "nominal_xyz_m": [
+    0.529,
+    -0.013,
+    0.144
+   ],
+   "approach": [
+    0.0,
+    0.0,
+    -1.0
+   ],
+   "approach_from": "request",
+   "standoff_m": 0.03,
+   "start_xyz_m": [
+    0.5290236780989945,
+    -0.01297648196100249,
+    0.17399224798184118
+   ],
+   "start_hand_wxyz": [
+    -3.342999578824279e-05,
+    0.9999999924764756,
+    0.00011794540549539866,
+    4.28547638559751e-06
+   ],
+   "candidates": [
+    {
+     "skill": "move_to_pose",
+     "xyz_m": [
+      0.529,
+      -0.013,
+      0.098
+     ],
+     "quaternion_wxyz": null,
+     "profile": "contact",
+     "gripper": "keep"
+    }
+   ]
+  },
+  {
+   "task": "ClearOrganicObjectsTask",
+   "step": 1792,
+   "v8_reason": "gap_rise",
+   "v8_ok": false,
+   "chosen_skill": "move_relative",
+   "chosen_profile": "contact",
+   "transit_step": 1765,
+   "nominal_xyz_m": [
+    0.664,
+    -0.281,
+    0.215
+   ],
+   "approach": [
+    -0.010724141844714612,
+    0.0017101011737823513,
+    -0.9999410324292478
+   ],
+   "approach_from": "transit_start_pose",
+   "standoff_m": 0.02,
+   "start_xyz_m": [
+    0.6649332512021833,
+    -0.2801876533821752,
+    0.23545226191739674
+   ],
+   "start_hand_wxyz": [
+    -0.0035169328739808998,
+    0.7183172496941493,
+    0.6957044245559684,
+    -0.0018203373978818947
+   ],
+   "candidates": [
+    {
+     "skill": "move_relative",
+     "xyz_m": [
+      0.0,
+      0.0,
+      -0.077
+     ],
+     "quaternion_wxyz": null,
+     "profile": "contact",
+     "gripper": "keep"
+    }
+   ]
+  },
+  {
+   "task": "ClearOrganicObjectsTask",
+   "step": 2683,
+   "v8_reason": "target_exceeds_profile_envelope",
+   "v8_ok": false,
+   "chosen_skill": "move_to_pose",
+   "chosen_profile": "contact",
+   "transit_step": 2683,
+   "nominal_xyz_m": [
+    0.469,
+    0.071,
+    0.11
+   ],
+   "approach": [
+    0.031309809401284194,
+    0.006046333548042996,
+    -0.9994914395260628
+   ],
+   "approach_from": "transit_start_pose",
+   "standoff_m": 0.03,
+   "start_xyz_m": [
+    0.45977320585940895,
+    0.11254244424051355,
+    0.1399809414590944
+   ],
+   "start_hand_wxyz": [
+    0.008053956570470842,
+    0.6879022476740292,
+    0.725628960305603,
+    0.013720182010069859
+   ],
+   "candidates": [
+    {
+     "skill": "move_to_pose",
+     "xyz_m": [
+      0.469,
+      0.071,
+      0.036
+     ],
+     "quaternion_wxyz": null,
+     "profile": "contact",
+     "gripper": "keep"
+    }
+   ]
+  },
+  {
+   "task": "ClearOrganicObjectsTask",
+   "step": 3057,
+   "v8_reason": "arrived",
+   "v8_ok": true,
+   "chosen_skill": "move_relative",
+   "chosen_profile": "contact",
+   "transit_step": 2993,
+   "nominal_xyz_m": [
+    0.57,
+    -0.32,
+    0.202
+   ],
+   "approach": [
+    0.0403572161908391,
+    0.009359669130118055,
+    -0.9991414773169517
+   ],
+   "approach_from": "transit_start_pose",
+   "standoff_m": 0.02,
+   "start_xyz_m": [
+    0.570219727736093,
+    -0.3194550799436509,
+    0.22263426309194795
+   ],
+   "start_hand_wxyz": [
+    0.012493369552903122,
+    0.6880006193928576,
+    0.7253440201048869,
+    0.01936790980824665
+   ],
+   "candidates": [
+    {
+     "skill": "move_relative",
+     "xyz_m": [
+      0.0,
+      0.0,
+      -0.074
+     ],
+     "quaternion_wxyz": null,
+     "profile": "contact",
+     "gripper": "keep"
+    }
+   ]
+  },
+  {
+   "task": "ClearOrganicObjectsTask",
+   "step": 3301,
+   "v8_reason": "target_exceeds_profile_envelope",
+   "v8_ok": false,
+   "chosen_skill": "move_to_pose",
+   "chosen_profile": "contact",
+   "transit_step": 3301,
+   "nominal_xyz_m": [
+    0.414,
+    0.254,
+    0.101
+   ],
+   "approach": [
+    0.05002479263289643,
+    0.012419176958374092,
+    -0.9986707586415617
+   ],
+   "approach_from": "transit_start_pose",
+   "standoff_m": 0.02,
+   "start_xyz_m": [
+    0.41130536477715707,
+    0.2563810918604221,
+    0.12105920138126836
+   ],
+   "start_hand_wxyz": [
+    0.013832184926341902,
+    0.6852252292905469,
+    0.727873115770768,
+    0.021812453828838826
+   ],
+   "candidates": [
+    {
+     "skill": "move_to_pose",
+     "xyz_m": [
+      0.414,
+      0.254,
+      0.038
+     ],
+     "quaternion_wxyz": null,
+     "profile": "contact",
+     "gripper": "keep"
+    }
+   ]
+  },
+  {
+   "task": "ClearOrganicObjectsTask",
+   "step": 3565,
+   "v8_reason": "stable_gap",
+   "v8_ok": true,
+   "chosen_skill": "set_gripper",
+   "chosen_profile": "contact",
+   "transit_step": 3557,
+   "nominal_xyz_m": [
+    0.423,
+    -0.245,
+    0.198
+   ],
+   "approach": [
+    0.05763442623440967,
+    0.014771573290547162,
+    -0.9982284676040614
+   ],
+   "approach_from": "transit_start_pose",
+   "standoff_m": 0.02,
+   "start_xyz_m": [
+    0.4225725748222245,
+    -0.2448059441202515,
+    0.2184764966037776
+   ],
+   "start_hand_wxyz": [
+    0.016663326764680835,
+    0.6867653849090809,
+    0.72620611062768,
+    0.02646364522950254
+   ],
+   "candidates": [
+    {
+     "skill": "set_gripper",
+     "xyz_m": null,
+     "quaternion_wxyz": null,
+     "profile": "contact",
+     "gripper": "open"
+    }
+   ]
+  },
+  {
+   "task": "ClutterPlasticTask",
+   "step": 657,
+   "v8_reason": "target_exceeds_profile_envelope",
+   "v8_ok": false,
+   "chosen_skill": "move_to_pose",
+   "chosen_profile": "contact",
+   "transit_step": 657,
+   "nominal_xyz_m": [
+    0.552,
+    0.387,
+    0.174
+   ],
+   "approach": [
+    0.0,
+    0.0,
+    -1.0
+   ],
+   "approach_from": "request",
+   "standoff_m": 0.03,
+   "start_xyz_m": [
+    0.5516093647663685,
+    0.3871798175484363,
+    0.20406568897525532
+   ],
+   "start_hand_wxyz": [
+    -8.282238288902305e-05,
+    -0.00029525495563375865,
+    0.9999999523735306,
+    3.489843546570973e-05
+   ],
+   "candidates": [
+    {
+     "skill": "move_to_pose",
+     "xyz_m": [
+      0.552,
+      0.387,
+      0.109
+     ],
+     "quaternion_wxyz": null,
+     "profile": "contact",
+     "gripper": "keep"
+    }
+   ]
+  },
+  {
+   "task": "ClutterPlasticTask",
+   "step": 2474,
+   "v8_reason": "segment_stall",
+   "v8_ok": false,
+   "chosen_skill": "approach",
+   "chosen_profile": "contact",
+   "transit_step": 2419,
+   "nominal_xyz_m": [
+    0.47,
+    -0.305,
+    0.33
+   ],
+   "approach": [
+    -0.0012353855084146527,
+    0.007796324270994789,
+    -0.9999688450899393
+   ],
+   "approach_from": "transit_start_pose",
+   "standoff_m": 0.02,
+   "start_xyz_m": [
+    0.4227240678124337,
+    -0.36773490445788304,
+    0.3503540613209171
+   ],
+   "start_hand_wxyz": [
+    0.0005779706312488773,
+    0.07077441258014577,
+    0.9974774910607397,
+    0.005413252354789938
+   ],
+   "candidates": [
+    {
+     "skill": "approach",
+     "xyz_m": [
+      0.0,
+      0.0,
+      -0.073
+     ],
+     "quaternion_wxyz": null,
+     "profile": "contact",
+     "gripper": "keep"
+    }
+   ]
+  },
+  {
+   "task": "ClutterPumpkinTask",
+   "step": 439,
+   "v8_reason": "stable_gap",
+   "v8_ok": true,
+   "chosen_skill": "set_gripper",
+   "chosen_profile": "contact",
+   "transit_step": 431,
+   "nominal_xyz_m": [
+    0.466,
+    0.199,
+    0.126
+   ],
+   "approach": [
+    0.0,
+    0.0,
+    -1.0
+   ],
+   "approach_from": "request",
+   "standoff_m": 0.03,
+   "start_xyz_m": [
+    0.465989633877853,
+    0.19910524418705774,
+    0.15599667219020655
+   ],
+   "start_hand_wxyz": [
+    -4.571942493987905e-07,
+    0.7069655743705358,
+    0.7072479596084585,
+    1.686419785772485e-05
+   ],
+   "candidates": [
+    {
+     "skill": "set_gripper",
+     "xyz_m": null,
+     "quaternion_wxyz": null,
+     "profile": "contact",
+     "gripper": "open"
+    }
+   ]
+  },
+  {
+   "task": "CoffeePotInBinTask",
+   "step": 859,
+   "v8_reason": "segment_stall",
+   "v8_ok": false,
+   "chosen_skill": "move_to_pose",
+   "chosen_profile": "contact",
+   "transit_step": 831,
+   "nominal_xyz_m": [
+    0.557,
+    -0.014,
+    0.144
+   ],
+   "approach": [
+    0.0,
+    0.0,
+    -1.0
+   ],
+   "approach_from": "request",
+   "standoff_m": 0.03,
+   "start_xyz_m": [
+    0.5566219751004909,
+    -0.01358763004594226,
+    0.1742462587114948
+   ],
+   "start_hand_wxyz": [
+    0.00020863030378984854,
+    -0.0003790429845838765,
+    0.999999901551786,
+    9.846943975920921e-05
+   ],
+   "candidates": [
+    {
+     "skill": "move_to_pose",
+     "xyz_m": [
+      0.557,
+      -0.014,
+      0.114
+     ],
+     "quaternion_wxyz": null,
+     "profile": "contact",
+     "gripper": "keep"
+    }
+   ]
+  },
+  {
+   "task": "CookingClearPlateTask",
+   "step": 995,
+   "v8_reason": "segment_stall",
+   "v8_ok": false,
+   "chosen_skill": "move_to_pose",
+   "chosen_profile": "contact",
+   "transit_step": 961,
+   "nominal_xyz_m": [
+    0.645,
+    -0.439,
+    0.106
+   ],
+   "approach": [
+    0.06605715470904003,
+    0.1916413987343127,
+    -0.9792395144207071
+   ],
+   "approach_from": "transit_start_pose",
+   "standoff_m": 0.03,
+   "start_xyz_m": [
+    0.6469834541223055,
+    -0.4437382636656001,
+    0.13851301584807743
+   ],
+   "start_hand_wxyz": [
+    -0.016977185663216845,
+    0.525239913195171,
+    0.844117692627284,
+    0.10630206840544448
+   ],
+   "candidates": [
+    {
+     "skill": "move_to_pose",
+     "xyz_m": [
+      0.647,
+      -0.444,
+      0.078
+     ],
+     "quaternion_wxyz": null,
+     "profile": "contact",
+     "gripper": "keep"
+    }
+   ]
+  },
+  {
+   "task": "CubesAndBlocksInBinTask",
+   "step": 1077,
+   "v8_reason": "target_exceeds_profile_envelope",
+   "v8_ok": false,
+   "chosen_skill": "move_to_pose",
+   "chosen_profile": "contact",
+   "transit_step": 1077,
+   "nominal_xyz_m": [
+    0.412,
+    0.072,
+    0.115
+   ],
+   "approach": [
+    0.0,
+    0.0,
+    -1.0
+   ],
+   "approach_from": "request",
+   "standoff_m": 0.03,
+   "start_xyz_m": [
+    0.41192466724215576,
+    0.07207684570434386,
+    0.1451371149442337
+   ],
+   "start_hand_wxyz": [
+    0.00012332849540246725,
+    -0.0002099295003720849,
+    0.9999999702921383,
+    -1.1636561598697542e-05
+   ],
+   "candidates": [
+    {
+     "skill": "move_to_pose",
+     "xyz_m": [
+      0.412,
+      0.072,
+      0.04
+     ],
+     "quaternion_wxyz": null,
+     "profile": "contact",
+     "gripper": "keep"
+    }
+   ]
+  },
+  {
+   "task": "CubesAndBlocksInBinTask",
+   "step": 1586,
+   "v8_reason": "target_exceeds_profile_envelope",
+   "v8_ok": false,
+   "chosen_skill": "move_to_pose",
+   "chosen_profile": "contact",
+   "transit_step": 1586,
+   "nominal_xyz_m": [
+    0.406,
+    0.18,
+    0.12
+   ],
+   "approach": [
+    0.0,
+    0.0,
+    -1.0
+   ],
+   "approach_from": "request",
+   "standoff_m": 0.03,
+   "start_xyz_m": [
+    0.4055775359154901,
+    0.1809119750263472,
+    0.1500137125510109
+   ],
+   "start_hand_wxyz": [
+    1.2350668146658292e-05,
+    -0.0012314026924357937,
+    0.9999992416441902,
+    -1.4349723671318955e-05
+   ],
+   "candidates": [
+    {
+     "skill": "move_to_pose",
+     "xyz_m": [
+      0.406,
+      0.18,
+      0.046
+     ],
+     "quaternion_wxyz": null,
+     "profile": "contact",
+     "gripper": "keep"
+    }
+   ]
+  },
+  {
+   "task": "CubesAndBlocksInBinTask",
+   "step": 2083,
+   "v8_reason": "arrived",
+   "v8_ok": true,
+   "chosen_skill": "move_relative",
+   "chosen_profile": "contact",
+   "transit_step": 2019,
+   "nominal_xyz_m": [
+    0.47,
+    -0.166,
+    0.196
+   ],
+   "approach": [
+    0.033930596824975186,
+    0.008863580553802076,
+    -0.9993848865871784
+   ],
+   "approach_from": "transit_start_pose",
+   "standoff_m": 0.02,
+   "start_xyz_m": [
+    0.46902219385893235,
+    -0.16636750955389193,
+    0.21635391292339431
+   ],
+   "start_hand_wxyz": [
+    0.017182566134789853,
+    -0.007899629608525052,
+    0.9998088118694213,
+    0.004969404524485268
+   ],
+   "candidates": [
+    {
+     "skill": "move_relative",
+     "xyz_m": [
+      0.0,
+      0.0,
+      -0.075
+     ],
+     "quaternion_wxyz": null,
+     "profile": "contact",
+     "gripper": "keep"
+    }
+   ]
+  },
+  {
+   "task": "DishesInBinTask",
+   "step": 829,
+   "v8_reason": "target_exceeds_profile_envelope",
+   "v8_ok": false,
+   "chosen_skill": "move_to_pose",
+   "chosen_profile": "contact",
+   "transit_step": 829,
+   "nominal_xyz_m": [
+    0.433,
+    0.052,
+    0.22
+   ],
+   "approach": [
+    0.0,
+    -0.42269508657501675,
+    -0.9062719590638008
+   ],
+   "approach_from": "request",
+   "standoff_m": 0.03,
+   "start_xyz_m": [
+    0.43291528094285275,
+    0.06470610014575459,
+    0.24736409340388044
+   ],
+   "start_hand_wxyz": [
+    0.15327676504665955,
+    0.6902141041447302,
+    0.6904556950735172,
+    -0.15291061728037372
+   ],
+   "candidates": [
+    {
+     "skill": "move_to_pose",
+     "xyz_m": [
+      0.433,
+      0.023,
+      0.151
+     ],
+     "quaternion_wxyz": null,
+     "profile": "contact",
+     "gripper": "keep"
+    }
+   ]
+  },
+  {
+   "task": "ElectronicsInBinTask",
+   "step": 161,
+   "v8_reason": "target_exceeds_profile_envelope",
+   "v8_ok": false,
+   "chosen_skill": "move_to_pose",
+   "chosen_profile": "contact",
+   "transit_step": 161,
+   "nominal_xyz_m": [
+    0.336,
+    -0.303,
+    0.112
+   ],
+   "approach": [
+    0.0,
+    0.0,
+    -1.0
+   ],
+   "approach_from": "request",
+   "standoff_m": 0.03,
+   "start_xyz_m": [
+    0.335231594148808,
+    -0.3037164517333089,
+    0.14213068725680528
+   ],
+   "start_hand_wxyz": [
+    7.852005823162249e-05,
+    0.7078889728368662,
+    0.7063237141240779,
+    8.268333975083961e-05
+   ],
+   "candidates": [
+    {
+     "skill": "move_to_pose",
+     "xyz_m": [
+      0.336,
+      -0.303,
+      0.0385
+     ],
+     "quaternion_wxyz": null,
+     "profile": "contact",
+     "gripper": "keep"
+    }
+   ]
+  },
+  {
+   "task": "ElectronicsInBinTask",
+   "step": 1266,
+   "v8_reason": "target_exceeds_profile_envelope",
+   "v8_ok": false,
+   "chosen_skill": "move_to_pose",
+   "chosen_profile": "contact",
+   "transit_step": 1266,
+   "nominal_xyz_m": [
+    0.278,
+    -0.146,
+    0.11
+   ],
+   "approach": [
+    0.0,
+    0.0,
+    -1.0
+   ],
+   "approach_from": "request",
+   "standoff_m": 0.03,
+   "start_xyz_m": [
+    0.27799249012076277,
+    -0.14614889404801126,
+    0.13986287635361228
+   ],
+   "start_hand_wxyz": [
+    -0.0003408050495883247,
+    0.10068772572092237,
+    0.9949180184700624,
+    -4.7588559555196603e-05
+   ],
+   "candidates": [
+    {
+     "skill": "move_to_pose",
+     "xyz_m": [
+      0.278,
+      -0.146,
+      0.0385
+     ],
+     "quaternion_wxyz": null,
+     "profile": "contact",
+     "gripper": "keep"
+    }
+   ]
+  },
+  {
+   "task": "ElectronicsInBinTask",
+   "step": 1788,
+   "v8_reason": "target_exceeds_profile_envelope",
+   "v8_ok": false,
+   "chosen_skill": "move_to_pose",
+   "chosen_profile": "contact",
+   "transit_step": 1788,
+   "nominal_xyz_m": [
+    0.347,
+    0.094,
+    0.165
+   ],
+   "approach": [
+    -0.32639259654742836,
+    -0.3276383698166933,
+    -0.8866346324968856
+   ],
+   "approach_from": "request",
+   "standoff_m": 0.03,
+   "start_xyz_m": [
+    0.35677731868824936,
+    0.10365453143944395,
+    0.19168561616736035
+   ],
+   "start_hand_wxyz": [
+    -0.23780925747796963,
+    -0.7078468432348325,
+    0.6650944087014937,
+    0.007002220667024529
+   ],
+   "candidates": [
+    {
+     "skill": "move_to_pose",
+     "xyz_m": [
+      0.325,
+      0.073,
+      0.108
+     ],
+     "quaternion_wxyz": null,
+     "profile": "contact",
+     "gripper": "keep"
+    }
+   ]
+  },
+  {
+   "task": "FoodPacking2BoxesTask",
+   "step": 1041,
+   "v8_reason": "target_exceeds_profile_envelope",
+   "v8_ok": false,
+   "chosen_skill": "move_to_pose",
+   "chosen_profile": "contact",
+   "transit_step": 1041,
+   "nominal_xyz_m": [
+    0.464,
+    -0.276,
+    0.26
+   ],
+   "approach": [
+    0.0,
+    0.0,
+    -1.0
+   ],
+   "approach_from": "request",
+   "standoff_m": 0.03,
+   "start_xyz_m": [
+    0.46406745175724734,
+    -0.2760204801037084,
+    0.2899455658631678
+   ],
+   "start_hand_wxyz": [
+    -0.0001212121612829448,
+    0.999958150670067,
+    -0.009147770885836588,
+    2.244842894387904e-05
+   ],
+   "candidates": [
+    {
+     "skill": "move_to_pose",
+     "xyz_m": [
+      0.464,
+      -0.276,
+      0.196
+     ],
+     "quaternion_wxyz": null,
+     "profile": "contact",
+     "gripper": "keep"
+    }
+   ]
+  },
+  {
+   "task": "FoodPacking2BoxesTask",
+   "step": 1476,
+   "v8_reason": "gap_rise",
+   "v8_ok": false,
+   "chosen_skill": "move_to_pose",
+   "chosen_profile": "contact",
+   "transit_step": 1425,
+   "nominal_xyz_m": [
+    0.659,
+    0.267,
+    0.39
+   ],
+   "approach": [
+    0.0,
+    0.0,
+    -1.0
+   ],
+   "approach_from": "request",
+   "standoff_m": 0.02,
+   "start_xyz_m": [
+    0.659549339083609,
+    0.26673576145413946,
+    0.4103495888917172
+   ],
+   "start_hand_wxyz": [
+    0.0008083571872623691,
+    0.6430386730938569,
+    0.7658329006137635,
+    0.0007614472136447248
+   ],
+   "candidates": [
+    {
+     "skill": "move_to_pose",
+     "xyz_m": [
+      0.66,
+      0.267,
+      0.338
+     ],
+     "quaternion_wxyz": null,
+     "profile": "contact",
+     "gripper": "keep"
+    }
+   ]
+  },
+  {
+   "task": "FoodPacking3BoxesTask",
+   "step": 2469,
+   "v8_reason": "target_exceeds_profile_envelope",
+   "v8_ok": false,
+   "chosen_skill": "move_to_pose",
+   "chosen_profile": "contact",
+   "transit_step": 2469,
+   "nominal_xyz_m": [
+    0.413,
+    0.007,
+    0.112
+   ],
+   "approach": [
+    0.0,
+    0.0,
+    -1.0
+   ],
+   "approach_from": "request",
+   "standoff_m": 0.02,
+   "start_xyz_m": [
+    0.4129825429041738,
+    0.006992134424312707,
+    0.1320312655843212
+   ],
+   "start_hand_wxyz": [
+    3.8786012971733555e-05,
+    -0.2900619252140624,
+    0.9570078760933178,
+    5.596528951692675e-05
+   ],
+   "candidates": [
+    {
+     "skill": "move_to_pose",
+     "xyz_m": [
+      0.413,
+      0.007,
+      0.04
+     ],
+     "quaternion_wxyz": [
+      0.0,
+      -0.29000739528287073,
+      0.9570244044334735,
+      0.0
+     ],
+     "profile": "contact",
+     "gripper": "keep"
+    }
+   ]
+  },
+  {
+   "task": "FoodPacking3CansTask",
+   "step": 1707,
+   "v8_reason": "segment_stall",
+   "v8_ok": false,
+   "chosen_skill": "move_relative",
+   "chosen_profile": "contact",
+   "transit_step": 1588,
+   "nominal_xyz_m": [
+    0.57,
+    0.31,
+    0.25
+   ],
+   "approach": [
+    0.00776508080948502,
+    0.004048259576118622,
+    -0.9999616568221137
+   ],
+   "approach_from": "transit_start_pose",
+   "standoff_m": 0.02,
+   "start_xyz_m": [
+    0.5682853031945523,
+    0.31025897709761724,
+    0.2668118487003289
+   ],
+   "start_hand_wxyz": [
+    0.0009870861421097403,
+    0.002582900724665321,
+    0.9999946362515058,
+    0.001755492242413939
+   ],
+   "candidates": [
+    {
+     "skill": "move_relative",
+     "xyz_m": [
+      0.068,
+      0.029,
+      0.0
+     ],
+     "quaternion_wxyz": null,
+     "profile": "contact",
+     "gripper": "keep"
+    }
+   ]
+  },
+  {
+   "task": "FoodPackingByColorTask",
+   "step": 1242,
+   "v8_reason": "stable_gap",
+   "v8_ok": true,
+   "chosen_skill": "set_gripper",
+   "chosen_profile": "contact",
+   "transit_step": 1234,
+   "nominal_xyz_m": [
+    0.616,
+    0.172,
+    0.114
+   ],
+   "approach": [
+    0.0,
+    0.0,
+    -1.0
+   ],
+   "approach_from": "request",
+   "standoff_m": 0.03,
+   "start_xyz_m": [
+    0.6161513838303678,
+    0.17256406850773917,
+    0.14408033183241808
+   ],
+   "start_hand_wxyz": [
+    0.00020287063159351413,
+    -0.10026971157869125,
+    0.9949602626265175,
+    0.00013991999231670793
+   ],
+   "candidates": [
+    {
+     "skill": "set_gripper",
+     "xyz_m": null,
+     "quaternion_wxyz": null,
+     "profile": "contact",
+     "gripper": "open"
+    }
+   ]
+  },
+  {
+   "task": "FruitsGreenLimesOnPlateTask",
+   "step": 287,
+   "v8_reason": "target_exceeds_profile_envelope",
+   "v8_ok": false,
+   "chosen_skill": "move_to_pose",
+   "chosen_profile": "contact",
+   "transit_step": 287,
+   "nominal_xyz_m": [
+    0.316,
+    -0.276,
+    0.139
+   ],
+   "approach": [
+    -0.0028246354561903297,
+    0.0023319157311827146,
+    -0.9999932917792811
+   ],
+   "approach_from": "transit_start_pose",
+   "standoff_m": 0.02,
+   "start_xyz_m": [
+    0.3165914913425954,
+    -0.2749332575415421,
+    0.15939906672089615
+   ],
+   "start_hand_wxyz": [
+    -0.00047098559617092105,
+    -0.0004855003726939355,
+    0.9999942988838054,
+    0.003308271730487341
+   ],
+   "candidates": [
+    {
+     "skill": "move_to_pose",
+     "xyz_m": [
+      0.316,
+      -0.276,
+      0.065
+     ],
+     "quaternion_wxyz": null,
+     "profile": "contact",
+     "gripper": "keep"
+    }
+   ]
+  },
+  {
+   "task": "FruitsMovingOrangeOrLimeTask",
+   "step": 730,
+   "v8_reason": "arrived",
+   "v8_ok": true,
+   "chosen_skill": "move_relative",
+   "chosen_profile": "contact",
+   "transit_step": 690,
+   "nominal_xyz_m": [
+    0.515,
+    0.032,
+    0.213
+   ],
+   "approach": [
+    -9.790504465497299e-05,
+    -0.004498154852339441,
+    -0.9999898784575406
+   ],
+   "approach_from": "transit_start_pose",
+   "standoff_m": 0.02,
+   "start_xyz_m": [
+    0.5151466089940075,
+    0.03523872952863459,
+    0.23337384074595516
+   ],
+   "start_hand_wxyz": [
+    0.00393480099617319,
+    0.9228078703293164,
+    0.3852399743256296,
+    -0.0005603400576232976
+   ],
+   "candidates": [
+    {
+     "skill": "move_relative",
+     "xyz_m": [
+      0.0,
+      0.0,
+      -0.076
+     ],
+     "quaternion_wxyz": null,
+     "profile": "contact",
+     "gripper": "keep"
+    }
+   ]
+  },
+  {
+   "task": "FruitsMovingTask",
+   "step": 161,
+   "v8_reason": "target_exceeds_profile_envelope",
+   "v8_ok": false,
+   "chosen_skill": "move_to_pose",
+   "chosen_profile": "contact",
+   "transit_step": 161,
+   "nominal_xyz_m": [
+    0.363,
+    -0.215,
+    0.141
+   ],
+   "approach": [
+    0.0,
+    0.0,
+    -1.0
+   ],
+   "approach_from": "request",
+   "standoff_m": 0.03,
+   "start_xyz_m": [
+    0.36294871260297706,
+    -0.2150397140862031,
+    0.1711329928300006
+   ],
+   "start_hand_wxyz": [
+    8.614551013399928e-05,
+    -0.7069411649927728,
+    0.7072723463263951,
+    -9.969738243915722e-05
+   ],
+   "candidates": [
+    {
+     "skill": "move_to_pose",
+     "xyz_m": [
+      0.363,
+      -0.215,
+      0.072
+     ],
+     "quaternion_wxyz": null,
+     "profile": "contact",
+     "gripper": "keep"
+    }
+   ]
+  },
+  {
+   "task": "FruitsOnPlateTask",
+   "step": 1943,
+   "v8_reason": "target_exceeds_profile_envelope",
+   "v8_ok": false,
+   "chosen_skill": "move_to_pose",
+   "chosen_profile": "contact",
+   "transit_step": 1943,
+   "nominal_xyz_m": [
+    0.38,
+    -0.33,
+    0.135
+   ],
+   "approach": [
+    0.02097191991405754,
+    -0.006152293666106796,
+    -0.9997611354007337
+   ],
+   "approach_from": "transit_start_pose",
+   "standoff_m": 0.02,
+   "start_xyz_m": [
+    0.3776406716142691,
+    -0.3328780837975334,
+    0.15581552825220746
+   ],
+   "start_hand_wxyz": [
+    0.010967474091430519,
+    0.7065601886235193,
+    0.7075398964265073,
+    0.006301533870261048
+   ],
+   "candidates": [
+    {
+     "skill": "move_to_pose",
+     "xyz_m": [
+      0.38,
+      -0.33,
+      0.064
+     ],
+     "quaternion_wxyz": null,
+     "profile": "contact",
+     "gripper": "keep"
+    }
+   ]
+  },
+  {
+   "task": "FruitsOnPlateTask",
+   "step": 2198,
+   "v8_reason": "target_exceeds_profile_envelope",
+   "v8_ok": false,
+   "chosen_skill": "move_to_pose",
+   "chosen_profile": "contact",
+   "transit_step": 2198,
+   "nominal_xyz_m": [
+    0.437,
+    0.109,
+    0.115
+   ],
+   "approach": [
+    0.044256283653934594,
+    -0.016408700177063903,
+    -0.9988854468434516
+   ],
+   "approach_from": "transit_start_pose",
+   "standoff_m": 0.03,
+   "start_xyz_m": [
+    0.4354642191221399,
+    0.11013235047384679,
+    0.14504841843725302
+   ],
+   "start_hand_wxyz": [
+    0.021673170218274994,
+    0.6976391646168663,
+    0.7160564580060464,
+    0.009644616799317132
+   ],
+   "candidates": [
+    {
+     "skill": "move_to_pose",
+     "xyz_m": [
+      0.437,
+      0.109,
+      0.038
+     ],
+     "quaternion_wxyz": null,
+     "profile": "contact",
+     "gripper": "keep"
+    }
+   ]
+  },
+  {
+   "task": "FruitsOnPlateTask",
+   "step": 3493,
+   "v8_reason": "target_exceeds_profile_envelope",
+   "v8_ok": false,
+   "chosen_skill": "move_to_pose",
+   "chosen_profile": "contact",
+   "transit_step": 3493,
+   "nominal_xyz_m": [
+    0.499,
+    -0.027,
+    0.14
+   ],
+   "approach": [
+    0.0,
+    0.0,
+    -1.0
+   ],
+   "approach_from": "request",
+   "standoff_m": 0.03,
+   "start_xyz_m": [
+    0.49955172579568935,
+    -0.013038893310604469,
+    0.17003965557853168
+   ],
+   "start_hand_wxyz": [
+    5.22514525766942e-05,
+    0.6971364182228991,
+    0.7169384979963326,
+    4.1807842029955494e-05
+   ],
+   "candidates": [
+    {
+     "skill": "move_to_pose",
+     "xyz_m": [
+      0.499,
+      -0.027,
+      0.066
+     ],
+     "quaternion_wxyz": null,
+     "profile": "contact",
+     "gripper": "keep"
+    }
+   ]
+  },
+  {
+   "task": "FruitsOnionTask",
+   "step": 496,
+   "v8_reason": "arrived",
+   "v8_ok": true,
+   "chosen_skill": "move_relative",
+   "chosen_profile": "contact",
+   "transit_step": 466,
+   "nominal_xyz_m": [
+    0.535,
+    0.052,
+    0.2
+   ],
+   "approach": [
+    -0.004962133536262432,
+    0.010948715518319293,
+    -0.9999277488195171
+   ],
+   "approach_from": "transit_start_pose",
+   "standoff_m": 0.02,
+   "start_xyz_m": [
+    0.5338420333407724,
+    0.057306574742097716,
+    0.21997032441629402
+   ],
+   "start_hand_wxyz": [
+    -0.0042379556885398335,
+    -0.0071113238089121475,
+    0.9999322809098595,
+    0.008179388710204944
+   ],
+   "candidates": [
+    {
+     "skill": "move_relative",
+     "xyz_m": [
+      0.0,
+      0.0,
+      -0.065
+     ],
+     "quaternion_wxyz": null,
+     "profile": "contact",
+     "gripper": "keep"
+    }
+   ]
+  },
+  {
+   "task": "GreenSpoonsInPotTask",
+   "step": 1144,
+   "v8_reason": "target_exceeds_profile_envelope",
+   "v8_ok": false,
+   "chosen_skill": "move_to_pose",
+   "chosen_profile": "contact",
+   "transit_step": 1144,
+   "nominal_xyz_m": [
+    0.474,
+    0.242,
+    0.131
+   ],
+   "approach": [
+    0.00033428084497096234,
+    -2.1830111749218494e-05,
+    -0.9999999438898799
+   ],
+   "approach_from": "transit_start_pose",
+   "standoff_m": 0.03,
+   "start_xyz_m": [
+    0.4736955271741965,
+    0.24247119972895856,
+    0.1611425565503464
+   ],
+   "start_hand_wxyz": [
+    -0.0004604385789069685,
+    0.9193953001173428,
+    0.3933345375800948,
+    0.00010800513511108544
+   ],
+   "candidates": [
+    {
+     "skill": "move_to_pose",
+     "xyz_m": [
+      0.474,
+      0.242,
+      0.057
+     ],
+     "quaternion_wxyz": null,
+     "profile": "contact",
+     "gripper": "keep"
+    }
+   ]
+  },
+  {
+   "task": "GreenSpoonsInPotTask",
+   "step": 1487,
+   "v8_reason": "arrived",
+   "v8_ok": true,
+   "chosen_skill": "move_relative",
+   "chosen_profile": "contact",
+   "transit_step": 1456,
+   "nominal_xyz_m": [
+    0.492,
+    -0.073,
+    0.34
+   ],
+   "approach": [
+    0.013470325216445854,
+    -0.0157661668503799,
+    -0.9997849660409028
+   ],
+   "approach_from": "transit_start_pose",
+   "standoff_m": 0.03,
+   "start_xyz_m": [
+    0.4935121317395926,
+    -0.07268535584751272,
+    0.3706955462726055
+   ],
+   "start_hand_wxyz": [
+    0.012347076679841447,
+    0.9207003939308442,
+    0.3900303018057429,
+    0.005890499670775771
+   ],
+   "candidates": [
+    {
+     "skill": "move_relative",
+     "xyz_m": [
+      0.071,
+      0.021,
+      0.012
+     ],
+     "quaternion_wxyz": null,
+     "profile": "contact",
+     "gripper": "keep"
+    }
+   ]
+  },
+  {
+   "task": "MouseOnKeyboardTask",
+   "step": 161,
+   "v8_reason": "target_exceeds_profile_envelope",
+   "v8_ok": false,
+   "chosen_skill": "move_to_pose",
+   "chosen_profile": "contact",
+   "transit_step": 161,
+   "nominal_xyz_m": [
+    0.337,
+    -0.317,
+    0.111
+   ],
+   "approach": [
+    0.0,
+    0.0,
+    -1.0
+   ],
+   "approach_from": "request",
+   "standoff_m": 0.03,
+   "start_xyz_m": [
+    0.3368283617645736,
+    -0.31709554387286437,
+    0.1411029506392999
+   ],
+   "start_hand_wxyz": [
+    -0.00013092395738727056,
+    -0.7069002868948772,
+    0.7073132003343321,
+    -6.22869389265725e-05
+   ],
+   "candidates": [
+    {
+     "skill": "move_to_pose",
+     "xyz_m": [
+      0.337,
+      -0.317,
+      0.039
+     ],
+     "quaternion_wxyz": null,
+     "profile": "contact",
+     "gripper": "keep"
+    }
+   ]
+  },
+  {
+   "task": "PutMugsOnShelfTask",
+   "step": 1296,
+   "v8_reason": "target_exceeds_profile_envelope",
+   "v8_ok": false,
+   "chosen_skill": "move_to_pose",
+   "chosen_profile": "contact",
+   "transit_step": 1296,
+   "nominal_xyz_m": [
+    0.269,
+    0.214,
+    0.139
+   ],
+   "approach": [
+    0.0,
+    0.0,
+    -1.0
+   ],
+   "approach_from": "request",
+   "standoff_m": 0.03,
+   "start_xyz_m": [
+    0.2691395386293519,
+    0.21389319686564573,
+    0.16912737684374324
+   ],
+   "start_hand_wxyz": [
+    0.00028380524838038504,
+    0.9440030840875808,
+    0.3299364595860398,
+    0.00017124119406218801
+   ],
+   "candidates": [
+    {
+     "skill": "move_to_pose",
+     "xyz_m": [
+      0.269,
+      0.214,
+      0.073
+     ],
+     "quaternion_wxyz": [
+      0.0,
+      0.9439830084587704,
+      0.32999406016037525,
+      0.0
+     ],
+     "profile": "contact",
+     "gripper": "keep"
+    }
+   ]
+  },
+  {
+   "task": "RecycleCartonTask",
+   "step": 537,
+   "v8_reason": "arrived",
+   "v8_ok": true,
+   "chosen_skill": "move_relative",
+   "chosen_profile": "contact",
+   "transit_step": 505,
+   "nominal_xyz_m": [
+    0.71,
+    -0.052,
+    0.245
+   ],
+   "approach": [
+    -0.0159290067526365,
+    0.010096845640045819,
+    -0.9998221444096923
+   ],
+   "approach_from": "transit_start_pose",
+   "standoff_m": 0.02,
+   "start_xyz_m": [
+    0.7104187804397225,
+    -0.053211005356261463,
+    0.265244939378946
+   ],
+   "start_hand_wxyz": [
+    -0.008634309376859986,
+    0.26929493074710326,
+    0.9630174992956047,
+    0.0017277227606002322
+   ],
+   "candidates": [
+    {
+     "skill": "move_relative",
+     "xyz_m": [
+      0.0,
+      0.0,
+      -0.061
+     ],
+     "quaternion_wxyz": null,
+     "profile": "contact",
+     "gripper": "keep"
+    }
+   ]
+  },
+  {
+   "task": "RecycleCartonTask",
+   "step": 695,
+   "v8_reason": "target_exceeds_profile_envelope",
+   "v8_ok": false,
+   "chosen_skill": "move_to_pose",
+   "chosen_profile": "contact",
+   "transit_step": 695,
+   "nominal_xyz_m": [
+    0.362,
+    0.319,
+    0.207
+   ],
+   "approach": [
+    0.0,
+    0.0,
+    -1.0
+   ],
+   "approach_from": "request",
+   "standoff_m": 0.03,
+   "start_xyz_m": [
+    0.36171463766348094,
+    0.3193828331210259,
+    0.23702055459902854
+   ],
+   "start_hand_wxyz": [
+    2.5033655897242483e-05,
+    0.38237082073125334,
+    0.9240089577339606,
+    2.9223679116525037e-05
+   ],
+   "candidates": [
+    {
+     "skill": "move_to_pose",
+     "xyz_m": [
+      0.362,
+      0.319,
+      0.135
+     ],
+     "quaternion_wxyz": null,
+     "profile": "contact",
+     "gripper": "keep"
+    }
+   ]
+  },
+  {
+   "task": "RecycleCartonTask",
+   "step": 1063,
+   "v8_reason": "stable_gap",
+   "v8_ok": true,
+   "chosen_skill": "set_gripper",
+   "chosen_profile": "contact",
+   "transit_step": 1055,
+   "nominal_xyz_m": [
+    0.69,
+    0.0,
+    0.38
+   ],
+   "approach": [
+    0.004534996089137336,
+    -0.026639694926522108,
+    -0.9996348135517756
+   ],
+   "approach_from": "transit_start_pose",
+   "standoff_m": 0.03,
+   "start_xyz_m": [
+    0.6894240694350479,
+    0.00037469970894519295,
+    0.4099716499719253
+   ],
+   "start_hand_wxyz": [
+    0.007064801913508509,
+    0.3893370100120269,
+    0.9209952141049556,
+    -0.011601586296055693
+   ],
+   "candidates": [
+    {
+     "skill": "set_gripper",
+     "xyz_m": null,
+     "quaternion_wxyz": null,
+     "profile": "contact",
+     "gripper": "open"
+    }
+   ]
+  },
+  {
+   "task": "RecycleCartonsVerticalCrateTask",
+   "step": 1241,
+   "v8_reason": "arrived",
+   "v8_ok": true,
+   "chosen_skill": "move_to_pose",
+   "chosen_profile": "contact",
+   "transit_step": 1214,
+   "nominal_xyz_m": [
+    0.476,
+    0.126,
+    0.074
+   ],
+   "approach": [
+    0.22560327492818094,
+    -0.021492216146059905,
+    -0.973982159480763
+   ],
+   "approach_from": "request",
+   "standoff_m": 0.03,
+   "start_xyz_m": [
+    0.46898141902684337,
+    0.12750268093574074,
+    0.10339837088687753
+   ],
+   "start_hand_wxyz": [
+    0.10125154942982857,
+    0.5420932949136721,
+    0.8324937356338439,
+    0.053265030536975934
+   ],
+   "candidates": [
+    {
+     "skill": "move_to_pose",
+     "xyz_m": [
+      0.503,
+      0.125,
+      0.061
+     ],
+     "quaternion_wxyz": null,
+     "profile": "contact",
+     "gripper": "keep"
+    }
+   ]
+  },
+  {
+   "task": "ReorientJugTask",
+   "step": 112,
+   "v8_reason": "target_exceeds_profile_envelope",
+   "v8_ok": false,
+   "chosen_skill": "move_to_pose",
+   "chosen_profile": "contact",
+   "transit_step": 112,
+   "nominal_xyz_m": [
+    0.508,
+    0.295,
+    0.17
+   ],
+   "approach": [
+    0.0,
+    0.0,
+    -1.0
+   ],
+   "approach_from": "request",
+   "standoff_m": 0.02,
+   "start_xyz_m": [
+    0.5075362223074629,
+    0.2950991048278904,
+    0.1900306658965164
+   ],
+   "start_hand_wxyz": [
+    -9.239873912453114e-05,
+    0.260659085954595,
+    0.9654309012842419,
+    -8.495460132059594e-05
+   ],
+   "candidates": [
+    {
+     "skill": "move_to_pose",
+     "xyz_m": [
+      0.508,
+      0.295,
+      0.109
+     ],
+     "quaternion_wxyz": null,
+     "profile": "contact",
+     "gripper": "keep"
+    }
+   ]
+  },
+  {
+   "task": "RubiksCubeRightOfBowlTask",
+   "step": 312,
+   "v8_reason": "target_exceeds_profile_envelope",
+   "v8_ok": false,
+   "chosen_skill": "move_to_pose",
+   "chosen_profile": "contact",
+   "transit_step": 312,
+   "nominal_xyz_m": [
+    0.4,
+    -0.363,
+    0.12
+   ],
+   "approach": [
+    -0.004433696953374985,
+    0.0017885747532241179,
+    -0.9999885716005349
+   ],
+   "approach_from": "transit_start_pose",
+   "standoff_m": 0.02,
+   "start_xyz_m": [
+    0.4000176476082534,
+    -0.36175361741030176,
+    0.14003140472226347
+   ],
+   "start_hand_wxyz": [
+    -0.002465135450956069,
+    -0.0027690662547375155,
+    0.9999896496019203,
+    0.002637435935522393
+   ],
+   "candidates": [
+    {
+     "skill": "move_to_pose",
+     "xyz_m": [
+      0.4,
+      -0.363,
+      0.052
+     ],
+     "quaternion_wxyz": null,
+     "profile": "contact",
+     "gripper": "keep"
+    }
+   ]
+  },
+  {
+   "task": "SpoonInMugTask",
+   "step": 169,
+   "v8_reason": "arrived",
+   "v8_ok": true,
+   "chosen_skill": "move_to_pose",
+   "chosen_profile": "transit",
+   "transit_step": 137,
+   "nominal_xyz_m": [
+    0.715,
+    0.255,
+    0.23
+   ],
+   "approach": [
+    -1.9903714178979834e-07,
+    7.387647783426778e-08,
+    -0.9999999999999776
+   ],
+   "approach_from": "transit_start_pose",
+   "standoff_m": 0.03,
+   "start_xyz_m": [
+    0.7144001089030353,
+    0.25495943782450364,
+    0.25994548776320847
+   ],
+   "start_hand_wxyz": [
+    -0.0004815825861010654,
+    -0.00013276174321982922,
+    0.9999998663354221,
+    -0.0001333479287474494
+   ],
+   "candidates": [
+    {
+     "skill": "move_to_pose",
+     "xyz_m": [
+      0.713,
+      0.309,
+      0.181
+     ],
+     "quaternion_wxyz": null,
+     "profile": "transit",
+     "gripper": "keep"
+    }
+   ]
+  },
+  {
+   "task": "TakeMugsOffOfShelfTask",
+   "step": 679,
+   "v8_reason": "target_exceeds_profile_envelope",
+   "v8_ok": false,
+   "chosen_skill": "move_to_pose",
+   "chosen_profile": "contact",
+   "transit_step": 679,
+   "nominal_xyz_m": [
+    0.415,
+    0.179,
+    0.288
+   ],
+   "approach": [
+    0.5203416858317375,
+    -0.8539581547041901,
+    2.7755575615628907e-17
+   ],
+   "approach_from": "request",
+   "standoff_m": 0.02,
+   "start_xyz_m": [
+    0.4045791036236497,
+    0.19587117458435507,
+    0.2880872138339215
+   ],
+   "start_hand_wxyz": [
+    0.6164390667784583,
+    0.34635338886642,
+    0.6165480364616246,
+    -0.34628128119400997
+   ],
+   "candidates": [
+    {
+     "skill": "move_to_pose",
+     "xyz_m": [
+      0.453,
+      0.117,
+      0.287
+     ],
+     "quaternion_wxyz": [
+      0.3462868443098375,
+      0.6165106823550864,
+      -0.3462868443098375,
+      0.6165106823550864
+     ],
+     "profile": "contact",
+     "gripper": "keep"
+    }
+   ]
+  },
+  {
+   "task": "TakeMugsOffOfShelfTask",
+   "step": 774,
+   "v8_reason": "target_exceeds_profile_envelope",
+   "v8_ok": false,
+   "chosen_skill": "move_to_pose",
+   "chosen_profile": "contact",
+   "transit_step": 774,
+   "nominal_xyz_m": [
+    0.373,
+    0.156,
+    0.287
+   ],
+   "approach": [
+    0.893705504757828,
+    -0.44865406580745065,
+    0.0
+   ],
+   "approach_from": "request",
+   "standoff_m": 0.02,
+   "start_xyz_m": [
+    0.3551843549257323,
+    0.1651439339376243,
+    0.28673377335243083
+   ],
+   "start_hand_wxyz": [
+    0.6879090070617738,
+    0.16291118287005357,
+    0.6881452992618143,
+    -0.16339275260253255
+   ],
+   "candidates": [
+    {
+     "skill": "move_to_pose",
+     "xyz_m": [
+      0.439,
+      0.124,
+      0.287
+     ],
+     "quaternion_wxyz": null,
+     "profile": "contact",
+     "gripper": "keep"
+    }
+   ]
+  },
+  {
+   "task": "TakeMugsOffOfShelfTask",
+   "step": 1661,
+   "v8_reason": "stable_gap",
+   "v8_ok": true,
+   "chosen_skill": "set_gripper",
+   "chosen_profile": "contact",
+   "transit_step": 1637,
+   "nominal_xyz_m": [
+    0.404,
+    0.207,
+    0.296
+   ],
+   "approach": [
+    0.0,
+    -0.9474299907856255,
+    -0.31996314250230373
+   ],
+   "approach_from": "request",
+   "standoff_m": 0.03,
+   "start_xyz_m": [
+    0.4040047590292175,
+    0.23502160620125367,
+    0.3057496741106111
+   ],
+   "start_hand_wxyz": [
+    0.4123436212724472,
+    0.5744981887527002,
+    0.574321942907035,
+    -0.41240620147044355
+   ],
+   "candidates": [
+    {
+     "skill": "set_gripper",
+     "xyz_m": null,
+     "quaternion_wxyz": null,
+     "profile": "contact",
+     "gripper": "open"
+    }
+   ]
+  },
+  {
+   "task": "ToolOrganizationTask",
+   "step": 1957,
+   "v8_reason": "target_exceeds_profile_envelope",
+   "v8_ok": false,
+   "chosen_skill": "move_to_pose",
+   "chosen_profile": "contact",
+   "transit_step": 1957,
+   "nominal_xyz_m": [
+    0.572,
+    0.225,
+    0.252
+   ],
+   "approach": [
+    0.0,
+    0.0,
+    -1.0
+   ],
+   "approach_from": "request",
+   "standoff_m": 0.02,
+   "start_xyz_m": [
+    0.572147835981019,
+    0.2247039627098201,
+    0.2719038592290975
+   ],
+   "start_hand_wxyz": [
+    -3.227981078536692e-05,
+    0.5792755253121382,
+    0.8151318029367555,
+    -9.259284227037638e-05
+   ],
+   "candidates": [
+    {
+     "skill": "move_to_pose",
+     "xyz_m": [
+      0.572,
+      0.225,
+      0.19
+     ],
+     "quaternion_wxyz": null,
+     "profile": "contact",
+     "gripper": "keep"
+    }
+   ]
+  },
+  {
+   "task": "ToolsPickingAllHammersTask",
+   "step": 1918,
+   "v8_reason": "target_exceeds_profile_envelope",
+   "v8_ok": false,
+   "chosen_skill": "move_to_pose",
+   "chosen_profile": "contact",
+   "transit_step": 1918,
+   "nominal_xyz_m": [
+    0.372,
+    0.167,
+    0.168
+   ],
+   "approach": [
+    0.0,
+    0.0,
+    -1.0
+   ],
+   "approach_from": "request",
+   "standoff_m": 0.02,
+   "start_xyz_m": [
+    0.3721934677712982,
+    0.1671159740559651,
+    0.1877791145113927
+   ],
+   "start_hand_wxyz": [
+    -0.00021932517875324878,
+    -5.861444374838695e-05,
+    0.9999999722967776,
+    -6.218727238208337e-05
+   ],
+   "candidates": [
+    {
+     "skill": "move_to_pose",
+     "xyz_m": [
+      0.372,
+      0.167,
+      0.104
+     ],
+     "quaternion_wxyz": null,
+     "profile": "contact",
+     "gripper": "keep"
+    }
+   ]
+  },
+  {
+   "task": "ToyInBinTask",
+   "step": 631,
+   "v8_reason": "target_exceeds_profile_envelope",
+   "v8_ok": false,
+   "chosen_skill": "move_to_pose",
+   "chosen_profile": "contact",
+   "transit_step": 631,
+   "nominal_xyz_m": [
+    0.515,
+    0.193,
+    0.114
+   ],
+   "approach": [
+    0.0,
+    0.0,
+    -1.0
+   ],
+   "approach_from": "request",
+   "standoff_m": 0.03,
+   "start_xyz_m": [
+    0.5148139780799332,
+    0.19313351564121706,
+    0.14406713585296219
+   ],
+   "start_hand_wxyz": [
+    -0.0003932160888241842,
+    0.9277770942661133,
+    0.3731347058336282,
+    6.219861282988763e-06
+   ],
+   "candidates": [
+    {
+     "skill": "move_to_pose",
+     "xyz_m": [
+      0.515,
+      0.193,
+      0.042
+     ],
+     "quaternion_wxyz": null,
+     "profile": "contact",
+     "gripper": "keep"
+    }
+   ]
+  },
+  {
+   "task": "UnstackRubiksCubeTask",
+   "step": 860,
+   "v8_reason": "target_exceeds_profile_envelope",
+   "v8_ok": false,
+   "chosen_skill": "move_to_pose",
+   "chosen_profile": "contact",
+   "transit_step": 860,
+   "nominal_xyz_m": [
+    0.602,
+    -0.034,
+    0.212
+   ],
+   "approach": [
+    0.0,
+    0.0,
+    -1.0
+   ],
+   "approach_from": "request",
+   "standoff_m": 0.03,
+   "start_xyz_m": [
+    0.6020334023689475,
+    -0.03412693216695759,
+    0.24200760253218284
+   ],
+   "start_hand_wxyz": [
+    1.8504333959010275e-05,
+    -0.7953509088872586,
+    0.6061492646146608,
+    -1.9922537820138413e-05
+   ],
+   "candidates": [
+    {
+     "skill": "move_to_pose",
+     "xyz_m": [
+      0.602,
+      -0.034,
+      0.149
+     ],
+     "quaternion_wxyz": null,
+     "profile": "contact",
+     "gripper": "keep"
+    }
+   ]
+  },
+  {
+   "task": "WoodSpatulaToBowlTask",
+   "step": 116,
+   "v8_reason": "arrived",
+   "v8_ok": true,
+   "chosen_skill": "approach",
+   "chosen_profile": "contact",
+   "transit_step": 63,
+   "nominal_xyz_m": [
+    0.408,
+    0.185,
+    0.365
+   ],
+   "approach": [
+    0.0,
+    0.0,
+    -1.0
+   ],
+   "approach_from": "request",
+   "standoff_m": 0.03,
+   "start_xyz_m": [
+    0.4077975136122775,
+    0.18491246266648007,
+    0.3950405879287886
+   ],
+   "start_hand_wxyz": [
+    0.00011857104701982715,
+    -4.2800848684798826e-05,
+    0.9999999915649328,
+    -3.129102512983982e-05
+   ],
+   "candidates": [
+    {
+     "skill": "approach",
+     "xyz_m": [
+      0.0,
+      0.0,
+      -0.075
+     ],
+     "quaternion_wxyz": null,
+     "profile": "contact",
+     "gripper": "keep"
+    }
+   ]
+  }
+ ]
+}

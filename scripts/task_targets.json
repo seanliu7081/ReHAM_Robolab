@@ -1,0 +1,2777 @@
+{
+ "schema": 1,
+ "generated_by": "scripts/task_targets.py",
+ "rule": "target = an object named by an object argument (object=, objects=) of a condition in the task's subtasks; composite helpers pass their object= to every condition they build; reference, support and container arguments are not targets",
+ "source_dir": "third_party/RoboLab/robolab/tasks/benchmark",
+ "task_list": "runs/robolab120_baseline_seed0/launch.json",
+ "tasks_total": 120,
+ "keywords": {
+  "conditions": {
+   "class": "parameter",
+   "count": 30,
+   "in": {
+    "Subtask": 30
+   }
+  },
+  "logical": {
+   "class": "parameter",
+   "count": 119,
+   "in": {
+    "Subtask": 24,
+    "pick_and_place": 78,
+    "pick_and_place_on_surface": 17
+   }
+  },
+  "name": {
+   "class": "parameter",
+   "count": 27,
+   "in": {
+    "Subtask": 27
+   }
+  },
+  "score": {
+   "class": "parameter",
+   "count": 128,
+   "in": {
+    "Subtask": 29,
+    "pick_and_place": 82,
+    "pick_and_place_on_surface": 17
+   }
+  },
+  "object": {
+   "class": "target",
+   "count": 154,
+   "in": {
+    "partial(object_above)": 4,
+    "partial(object_behind)": 1,
+    "partial(object_dropped)": 7,
+    "partial(object_grabbed)": 28,
+    "partial(object_in_container)": 2,
+    "partial(object_in_front_of)": 1,
+    "partial(object_left_of)": 1,
+    "partial(object_on_center)": 1,
+    "partial(object_outside_of)": 3,
+    "partial(object_right_of)": 1,
+    "partial(object_upright)": 6,
+    "pick_and_place": 82,
+    "pick_and_place_on_surface": 17
+   }
+  },
+  "reference_object": {
+   "class": "reference",
+   "count": 9,
+   "in": {
+    "partial(object_above)": 4,
+    "partial(object_behind)": 1,
+    "partial(object_in_front_of)": 1,
+    "partial(object_left_of)": 1,
+    "partial(object_on_center)": 1,
+    "partial(object_right_of)": 1
+   }
+  },
+  "z_margin": {
+   "class": "parameter",
+   "count": 4,
+   "in": {
+    "partial(object_above)": 4
+   }
+  },
+  "frame_of_reference": {
+   "class": "parameter",
+   "count": 4,
+   "in": {
+    "partial(object_behind)": 1,
+    "partial(object_in_front_of)": 1,
+    "partial(object_left_of)": 1,
+    "partial(object_right_of)": 1
+   }
+  },
+  "mirrored": {
+   "class": "parameter",
+   "count": 4,
+   "in": {
+    "partial(object_behind)": 1,
+    "partial(object_in_front_of)": 1,
+    "partial(object_left_of)": 1,
+    "partial(object_right_of)": 1
+   }
+  },
+  "container": {
+   "class": "container",
+   "count": 87,
+   "in": {
+    "partial(object_in_container)": 2,
+    "partial(object_outside_of)": 3,
+    "pick_and_place": 82
+   }
+  },
+  "gripper_name": {
+   "class": "parameter",
+   "count": 2,
+   "in": {
+    "partial(object_in_container)": 2
+   }
+  },
+  "require_contact_with": {
+   "class": "support",
+   "count": 2,
+   "in": {
+    "partial(object_in_container)": 2
+   }
+  },
+  "require_gripper_detached": {
+   "class": "parameter",
+   "count": 10,
+   "in": {
+    "partial(object_in_container)": 2,
+    "partial(object_outside_of)": 2,
+    "partial(object_upright)": 6
+   }
+  },
+  "tolerance": {
+   "class": "parameter",
+   "count": 3,
+   "in": {
+    "partial(object_on_center)": 1,
+    "partial(object_outside_of)": 2
+   }
+  },
+  "objects": {
+   "class": "target",
+   "count": 20,
+   "in": {
+    "partial(stacked)": 20
+   }
+  },
+  "order": {
+   "class": "parameter",
+   "count": 20,
+   "in": {
+    "partial(stacked)": 20
+   }
+  },
+  "K": {
+   "class": "parameter",
+   "count": 6,
+   "in": {
+    "pick_and_place": 4,
+    "pick_and_place_on_surface": 2
+   }
+  },
+  "surface": {
+   "class": "support",
+   "count": 17,
+   "in": {
+    "pick_and_place_on_surface": 17
+   }
+  }
+ },
+ "flagged": {
+  "BananasInCrateTask": [
+   "success termination names ['banana', 'banana_01', 'banana_02', 'banana_03', 'banana_04'], subtasks name ['banana', 'banana_02', 'banana_03', 'banana_04'] (targets follow the subtasks)"
+  ],
+  "FoodPackingByColorTask": [
+   "success termination names ['coffee_can', 'mustard', 'sugar_box'], subtasks name ['coffee_can', 'mustard'] (targets follow the subtasks)"
+  ],
+  "ReorientAllMugsTask": [
+   "success termination names ['ceramic_mug', 'red_mug', 'sideways_white_mug', 'upright_white_mug'], subtasks name ['ceramic_mug', 'red_mug', 'sideways_white_mug'] (targets follow the subtasks)"
+  ],
+  "ReorientWhiteMugsTask": [
+   "success termination names ['sideways_white_mug', 'upright_white_mug'], subtasks name ['sideways_white_mug'] (targets follow the subtasks)"
+  ],
+  "UnstackRubiksCubeTask": [
+   "success termination names ['rubiks_cube_bottom', 'rubiks_cube_middle', 'rubiks_cube_top'], subtasks name ['rubiks_cube_middle', 'rubiks_cube_top'] (targets follow the subtasks)"
+  ]
+ },
+ "unsure": [
+  "FoodPackingByColorTask"
+ ],
+ "tasks": {
+  "AnimalsInBinTask": {
+   "file": "animals_in_bin.py",
+   "sha256": "4cdb2fc16a549cea673908a972eff797f571408f19f338414b6db21eee03c14e",
+   "targets": [
+    "lizard_figurine",
+    "lizard_figurine_01"
+   ],
+   "non_targets": {
+    "container": [
+     "grey_bin"
+    ]
+   },
+   "conditions": [
+    "pick_and_place(target=['lizard_figurine', 'lizard_figurine_01'], container=['grey_bin'])"
+   ],
+   "termination_objects": [
+    "lizard_figurine",
+    "lizard_figurine_01"
+   ],
+   "flags": []
+  },
+  "AppleAndYogurtInBowlTask": {
+   "file": "apple_and_yogurt_in_bowl_task.py",
+   "sha256": "d0514512d5a4f096df8ae669c2cebfbd979c1c0d0d8e69ea70cd64a7fb2c62b5",
+   "targets": [
+    "apple_01",
+    "yogurt_cup"
+   ],
+   "non_targets": {
+    "container": [
+     "wooden_bowl"
+    ]
+   },
+   "conditions": [
+    "pick_and_place(target=['apple_01', 'yogurt_cup'], container=['wooden_bowl'])"
+   ],
+   "termination_objects": [
+    "apple_01",
+    "yogurt_cup"
+   ],
+   "flags": []
+  },
+  "BBQSauceInBinTask": {
+   "file": "bbq_sauce_in_bin_task.py",
+   "sha256": "2bf0a74c7b1b1790195fddc035531dd0fc66289c7611f226f221e24e8a6933ed",
+   "targets": [
+    "bbq_sauce_bottle",
+    "bbq_sauce_bottle_01"
+   ],
+   "non_targets": {
+    "container": [
+     "grey_bin"
+    ]
+   },
+   "conditions": [
+    "pick_and_place(target=['bbq_sauce_bottle', 'bbq_sauce_bottle_01'], container=['grey_bin'])"
+   ],
+   "termination_objects": [
+    "bbq_sauce_bottle",
+    "bbq_sauce_bottle_01"
+   ],
+   "flags": []
+  },
+  "BagelsOnPlateTask": {
+   "file": "bagel_on_plate_task.py",
+   "sha256": "e0cef8ecc8a44ea76c7529c7ff170a9cd3d04d0d89fb6c78472e96f7228f8c03",
+   "targets": [
+    "bagel_00",
+    "bagel_06"
+   ],
+   "non_targets": {
+    "support": [
+     "plate_large"
+    ]
+   },
+   "conditions": [
+    "pick_and_place_on_surface(target=['bagel_00', 'bagel_06'], support=['plate_large'])"
+   ],
+   "termination_objects": [
+    "bagel_00",
+    "bagel_06"
+   ],
+   "flags": []
+  },
+  "BananaInBowlTask": {
+   "file": "banana_in_bowl_task.py",
+   "sha256": "ceaba5a9944cf6a9cd1ba6809a73251c01786059c0d4bd02604bf0c9c824ab4a",
+   "targets": [
+    "banana"
+   ],
+   "non_targets": {
+    "container": [
+     "bowl"
+    ]
+   },
+   "conditions": [
+    "pick_and_place(target=['banana'], container=['bowl'])"
+   ],
+   "termination_objects": [
+    "banana"
+   ],
+   "flags": []
+  },
+  "BananaOnPlateTask": {
+   "file": "banana_on_plate_task.py",
+   "sha256": "c07cd538e616ae5fbefa4a8a7b342ce5a0c0da95d12e2329c2bd9d972ce025fc",
+   "targets": [
+    "banana"
+   ],
+   "non_targets": {
+    "support": [
+     "plate_large"
+    ]
+   },
+   "conditions": [
+    "pick_and_place_on_surface(target=['banana'], support=['plate_large'])"
+   ],
+   "termination_objects": [
+    "banana"
+   ],
+   "flags": []
+  },
+  "BananaThenRubiksCubeTask": {
+   "file": "banana_then_rubiks_cube.py",
+   "sha256": "b08a14f857dee2c5f99caa7fa20c1ed11b84e2bbafe94a98ddb204a8fbce2539",
+   "targets": [
+    "banana",
+    "rubiks_cube"
+   ],
+   "non_targets": {
+    "container": [
+     "bowl"
+    ]
+   },
+   "conditions": [
+    "pick_and_place(target=['banana'], container=['bowl'])",
+    "pick_and_place(target=['rubiks_cube'], container=['bowl'])"
+   ],
+   "termination_objects": [
+    "banana",
+    "rubiks_cube"
+   ],
+   "flags": []
+  },
+  "BananasInBinOneMoreTask": {
+   "file": "bananas_in_bin_one_more.py",
+   "sha256": "3380ad1107be0c08643e391719fdf101144421d4f4ad5ebd21b90dbecf6bcad2",
+   "targets": [
+    "banana",
+    "banana_01",
+    "banana_03"
+   ],
+   "non_targets": {
+    "container": [
+     "grey_bin"
+    ]
+   },
+   "conditions": [
+    "pick_and_place(target=['banana', 'banana_01', 'banana_03'], container=['grey_bin'])"
+   ],
+   "termination_objects": [
+    "banana",
+    "banana_01",
+    "banana_03"
+   ],
+   "flags": []
+  },
+  "BananasInBinThreeTotalTask": {
+   "file": "bananas_in_bin_three.py",
+   "sha256": "4f15107dc913e3a429f8aca1f75d99b028b53c12994f8f9671cde6985ae66198",
+   "targets": [
+    "banana",
+    "banana_01",
+    "banana_03"
+   ],
+   "non_targets": {
+    "container": [
+     "grey_bin"
+    ]
+   },
+   "conditions": [
+    "pick_and_place(target=['banana', 'banana_01', 'banana_03'], container=['grey_bin'])"
+   ],
+   "termination_objects": [
+    "banana",
+    "banana_01",
+    "banana_03"
+   ],
+   "flags": []
+  },
+  "BananasInCrateTask": {
+   "file": "bananas_in_crate.py",
+   "sha256": "634b076a8561a658e85aa25a0ad4aaf295d22807f13ffd16cc37b8b63846492a",
+   "targets": [
+    "banana",
+    "banana_02",
+    "banana_03",
+    "banana_04"
+   ],
+   "non_targets": {
+    "container": [
+     "purple_crate"
+    ]
+   },
+   "conditions": [
+    "pick_and_place(target=['banana', 'banana_02', 'banana_03', 'banana_04'], container=['purple_crate'])"
+   ],
+   "termination_objects": [
+    "banana",
+    "banana_01",
+    "banana_02",
+    "banana_03",
+    "banana_04"
+   ],
+   "flags": [
+    "success termination names ['banana', 'banana_01', 'banana_02', 'banana_03', 'banana_04'], subtasks name ['banana', 'banana_02', 'banana_03', 'banana_04'] (targets follow the subtasks)"
+   ],
+   "unsure": false,
+   "review": "banana_01 starts in the crate (task file comment); the termination counts it, the subtasks do not move it"
+  },
+  "BananasOutOfBinTask": {
+   "file": "bananas_out_of_bin.py",
+   "sha256": "e7bc770d1d98decf746ec42cb5d3d73e776b89d5218a030aff4fc2c1b6b72df4",
+   "targets": [
+    "banana_02",
+    "banana_04"
+   ],
+   "non_targets": {
+    "container": [
+     "grey_bin"
+    ]
+   },
+   "conditions": [
+    "object_grabbed(target=['banana_02'])",
+    "object_outside_of(target=['banana_02'], container=['grey_bin'])",
+    "object_dropped(target=['banana_02'])",
+    "object_grabbed(target=['banana_04'])",
+    "object_outside_of(target=['banana_04'], container=['grey_bin'])",
+    "object_dropped(target=['banana_04'])"
+   ],
+   "termination_objects": [
+    "banana_02",
+    "banana_04"
+   ],
+   "flags": []
+  },
+  "BigPumpkinInBinTask": {
+   "file": "clutter_big_pumpkin_task.py",
+   "sha256": "a9684a19a6496a19ba502d6a8f35ebf92a2ae3430f907c5b00c2d9c03bcd9b5a",
+   "targets": [
+    "pumpkinlarge"
+   ],
+   "non_targets": {
+    "container": [
+     "right_bin"
+    ]
+   },
+   "conditions": [
+    "pick_and_place(target=['pumpkinlarge'], container=['right_bin'])"
+   ],
+   "termination_objects": [
+    "pumpkinlarge"
+   ],
+   "flags": []
+  },
+  "BlackItemsInBinTask": {
+   "file": "black_items_in_bin.py",
+   "sha256": "ca54ad89fc4b1b82e629228826ae72a7566f64ff2c5f4f8e92a2b8ce25bc23b0",
+   "targets": [
+    "computer_mouse",
+    "glasses",
+    "keyboard",
+    "remote_control",
+    "smartphone"
+   ],
+   "non_targets": {
+    "container": [
+     "grey_bin"
+    ]
+   },
+   "conditions": [
+    "pick_and_place(target=['keyboard', 'remote_control', 'computer_mouse', 'smartphone', 'glasses'], container=['grey_bin'])"
+   ],
+   "termination_objects": [
+    "computer_mouse",
+    "glasses",
+    "keyboard",
+    "remote_control",
+    "smartphone"
+   ],
+   "flags": []
+  },
+  "BlockStackingOrderAgnosticTask": {
+   "file": "block_stacking_order_agnostic_task.py",
+   "sha256": "01da33887db6070823203c2cad2d8fea521fa39b3155669401c8e3045d1544fa",
+   "targets": [
+    "blue_block",
+    "green_block",
+    "red_block",
+    "yellow_block"
+   ],
+   "non_targets": {},
+   "conditions": [
+    "stacked(target=['red_block', 'blue_block'])",
+    "stacked(target=['red_block', 'green_block'])",
+    "stacked(target=['red_block', 'yellow_block'])",
+    "stacked(target=['blue_block', 'green_block'])",
+    "stacked(target=['blue_block', 'yellow_block'])",
+    "stacked(target=['green_block', 'yellow_block'])",
+    "stacked(target=['red_block', 'blue_block', 'green_block'])",
+    "stacked(target=['red_block', 'blue_block', 'yellow_block'])",
+    "stacked(target=['red_block', 'green_block', 'yellow_block'])",
+    "stacked(target=['blue_block', 'green_block', 'yellow_block'])",
+    "stacked(target=['red_block', 'blue_block', 'green_block', 'yellow_block'])"
+   ],
+   "termination_objects": [
+    "blue_block",
+    "green_block",
+    "red_block",
+    "yellow_block"
+   ],
+   "flags": []
+  },
+  "BlockStackingSpecifiedOrderTask": {
+   "file": "block_stacking_specified_order_task.py",
+   "sha256": "3e8bd2831dd95891d926eff64d5084c7ae6910e4e4d4bc1867fd83424a41899e",
+   "targets": [
+    "blue_block",
+    "green_block",
+    "red_block",
+    "yellow_block"
+   ],
+   "non_targets": {},
+   "conditions": [
+    "stacked(target=['red_block', 'blue_block'])",
+    "stacked(target=['blue_block', 'green_block'])",
+    "stacked(target=['green_block', 'yellow_block'])"
+   ],
+   "termination_objects": [
+    "blue_block",
+    "green_block",
+    "red_block",
+    "yellow_block"
+   ],
+   "flags": []
+  },
+  "BlocksInBinTask": {
+   "file": "blocks_in_bin.py",
+   "sha256": "f5983c5bcc2d32875278dec18a9f86b4b98b92e4eb5c2747c1b14e900efac56b",
+   "targets": [
+    "blue_block",
+    "green_block",
+    "red_block",
+    "yellow_block"
+   ],
+   "non_targets": {
+    "container": [
+     "grey_bin"
+    ]
+   },
+   "conditions": [
+    "pick_and_place(target=['yellow_block', 'red_block', 'green_block', 'blue_block'], container=['grey_bin'])"
+   ],
+   "termination_objects": [
+    "blue_block",
+    "green_block",
+    "red_block",
+    "yellow_block"
+   ],
+   "flags": []
+  },
+  "BowlInBinTask": {
+   "file": "bowl_in_bin_task.py",
+   "sha256": "fb7ffe99ad9ad0c5658aa9be24a33b271ee67e8bbc1add9364f4d6e683ac3e7d",
+   "targets": [
+    "bowl"
+   ],
+   "non_targets": {
+    "container": [
+     "grey_bin"
+    ]
+   },
+   "conditions": [
+    "pick_and_place(target=['bowl'], container=['grey_bin'])"
+   ],
+   "termination_objects": [
+    "bowl"
+   ],
+   "flags": []
+  },
+  "BowlStackingLeftOnRightTask": {
+   "file": "bowl_stacking_left_on_right.py",
+   "sha256": "33f8d6c1f7d4cf86ec45ffa436c3b881eb2a71475fa339b0fa9f112802604b45",
+   "targets": [
+    "bowl_2"
+   ],
+   "non_targets": {
+    "container": [
+     "bowl_1"
+    ]
+   },
+   "conditions": [
+    "object_in_container(target=['bowl_2'], container=['bowl_1'])"
+   ],
+   "termination_objects": [
+    "bowl_2"
+   ],
+   "flags": []
+  },
+  "BowlStackingRightOnLeftTask": {
+   "file": "bowl_stacking_right_on_left.py",
+   "sha256": "ecdb787f858bb0ddffdf5ba8d1601b6416310e3c13378aa5a06ef431460d0042",
+   "targets": [
+    "bowl_1"
+   ],
+   "non_targets": {
+    "container": [
+     "bowl_2"
+    ]
+   },
+   "conditions": [
+    "object_in_container(target=['bowl_1'], container=['bowl_2'])"
+   ],
+   "termination_objects": [
+    "bowl_1"
+   ],
+   "flags": []
+  },
+  "ButterAboveRaisinTask": {
+   "file": "butter_above_raisin_task.py",
+   "sha256": "28173a5ad5dab5dfd0f0814897ea3154cdda19fd4db0969755e24ce0dc874f05",
+   "targets": [
+    "butter"
+   ],
+   "non_targets": {
+    "container": [
+     "raisin_box"
+    ]
+   },
+   "conditions": [
+    "pick_and_place(target=['butter'], container=['raisin_box'])"
+   ],
+   "termination_objects": [
+    "butter"
+   ],
+   "flags": []
+  },
+  "CannedFoodInBinTask": {
+   "file": "canned_food_in_bin_task.py",
+   "sha256": "d37250587651a05462ef7e567af9374a2e768738ceedea4957343eac27ea5e67",
+   "targets": [
+    "canned_tuna"
+   ],
+   "non_targets": {
+    "container": [
+     "grey_bin"
+    ]
+   },
+   "conditions": [
+    "pick_and_place(target=['canned_tuna'], container=['grey_bin'])"
+   ],
+   "termination_objects": [
+    "canned_tuna"
+   ],
+   "flags": []
+  },
+  "ClampInRightBinTask": {
+   "file": "clamp_in_right_bin.py",
+   "sha256": "521df10c8b31faf3c5c317b0f1b3cd65aa1653ec79dc1f2e8a774b9dc6bebc2a",
+   "targets": [
+    "spring_clamp"
+   ],
+   "non_targets": {
+    "container": [
+     "right_bin"
+    ]
+   },
+   "conditions": [
+    "pick_and_place(target=['spring_clamp'], container=['right_bin'])"
+   ],
+   "termination_objects": [
+    "spring_clamp"
+   ],
+   "flags": []
+  },
+  "CleanUpToysTask": {
+   "file": "clean_up_toys.py",
+   "sha256": "4285aec58714dfabc47bf95c3e5c42af00b3a5f2ad38e6371841dd4edf32efb0",
+   "targets": [
+    "blue_block",
+    "green_block",
+    "lizard_figurine",
+    "lizard_figurine_01",
+    "red_block",
+    "rubiks_cube",
+    "rubiks_cube_1",
+    "rubiks_cube_2",
+    "yellow_block"
+   ],
+   "non_targets": {
+    "container": [
+     "grey_bin"
+    ]
+   },
+   "conditions": [
+    "pick_and_place(target=['rubiks_cube', 'rubiks_cube_1', 'rubiks_cube_2', 'lizard_figurine', 'yellow_block', 'red_block', 'green_block', 'blue_block', 'lizard_figurine_01'], container=['grey_bin'])"
+   ],
+   "termination_objects": [
+    "blue_block",
+    "green_block",
+    "lizard_figurine",
+    "lizard_figurine_01",
+    "red_block",
+    "rubiks_cube",
+    "rubiks_cube_1",
+    "rubiks_cube_2",
+    "yellow_block"
+   ],
+   "flags": []
+  },
+  "ClearOrganicObjectsTask": {
+   "file": "clutter_organic_objects_task.py",
+   "sha256": "da448a449ae7607fc20258bd0734cdf9756b719317a7695b949f45a796a5863f",
+   "targets": [
+    "avocado01",
+    "lemon_01",
+    "lemon_02",
+    "lime01",
+    "lime01_01",
+    "orange_01",
+    "orange_02",
+    "pomegranate01",
+    "pumpkinlarge",
+    "pumpkinsmall",
+    "red_onion"
+   ],
+   "non_targets": {
+    "container": [
+     "right_bin"
+    ]
+   },
+   "conditions": [
+    "pick_and_place(target=['lemon_01', 'lemon_02', 'lime01', 'lime01_01', 'orange_01', 'orange_02', 'pomegranate01', 'pumpkinlarge', 'pumpkinsmall', 'red_onion', 'avocado01'], container=['right_bin'])"
+   ],
+   "termination_objects": [
+    "avocado01",
+    "lemon_01",
+    "lemon_02",
+    "lime01",
+    "lime01_01",
+    "orange_01",
+    "orange_02",
+    "pomegranate01",
+    "pumpkinlarge",
+    "pumpkinsmall",
+    "red_onion"
+   ],
+   "flags": []
+  },
+  "ClutterPlasticTask": {
+   "file": "clutter_plastic_task.py",
+   "sha256": "01abecd9aa125c72ff6b291650f5372392c6cfabbc5411d458b9cf970f3c1e81",
+   "targets": [
+    "milkjug_a01",
+    "utilityjug_a03",
+    "whitepackerbottle_a01"
+   ],
+   "non_targets": {
+    "container": [
+     "right_bin"
+    ]
+   },
+   "conditions": [
+    "pick_and_place(target=['whitepackerbottle_a01', 'milkjug_a01', 'utilityjug_a03'], container=['right_bin'])"
+   ],
+   "termination_objects": [
+    "milkjug_a01",
+    "utilityjug_a03",
+    "whitepackerbottle_a01"
+   ],
+   "flags": []
+  },
+  "ClutterPumpkinTask": {
+   "file": "clutter_pumpkin_task.py",
+   "sha256": "cbfe1107f68f43d73c9993298caf0ba9e066473a85dbd8b9f5c50f6a3d082248",
+   "targets": [
+    "pumpkinlarge",
+    "pumpkinsmall"
+   ],
+   "non_targets": {
+    "container": [
+     "right_bin"
+    ]
+   },
+   "conditions": [
+    "pick_and_place(target=['pumpkinlarge', 'pumpkinsmall'], container=['right_bin'])"
+   ],
+   "termination_objects": [
+    "pumpkinlarge",
+    "pumpkinsmall"
+   ],
+   "flags": []
+  },
+  "CoffeePotInBinTask": {
+   "file": "coffee_pot_in_bin.py",
+   "sha256": "71c1f2a92379b58320b0bc84e2d675db23288315503595a2e467a9b2de87f96d",
+   "targets": [
+    "coffee_pot"
+   ],
+   "non_targets": {
+    "container": [
+     "grey_bin"
+    ]
+   },
+   "conditions": [
+    "pick_and_place(target=['coffee_pot'], container=['grey_bin'])"
+   ],
+   "termination_objects": [
+    "coffee_pot"
+   ],
+   "flags": []
+  },
+  "CondimentsInBinTask": {
+   "file": "condiments_in_bin_task.py",
+   "sha256": "c4302403af9c69ada700e01ffa070de1d0c37d047e72f5e9dd6ad169629b557c",
+   "targets": [
+    "bbq_sauce_bottle",
+    "bbq_sauce_bottle_01",
+    "mustard",
+    "ranch_dressing"
+   ],
+   "non_targets": {
+    "container": [
+     "grey_bin"
+    ]
+   },
+   "conditions": [
+    "pick_and_place(target=['mustard', 'ranch_dressing', 'bbq_sauce_bottle', 'bbq_sauce_bottle_01'], container=['grey_bin'])"
+   ],
+   "termination_objects": [
+    "bbq_sauce_bottle",
+    "bbq_sauce_bottle_01",
+    "mustard",
+    "ranch_dressing"
+   ],
+   "flags": []
+  },
+  "CookingClearPlateTask": {
+   "file": "cooking_clear_plate_specific.py",
+   "sha256": "6f10906a03be46efa836591ddca80120a0083760d8cf71a836258c8c52c77b03",
+   "targets": [
+    "measuring_cups_1",
+    "spoon_1"
+   ],
+   "non_targets": {
+    "support": [
+     "table"
+    ]
+   },
+   "conditions": [
+    "pick_and_place_on_surface(target=['spoon_1', 'measuring_cups_1'], support=['table'])"
+   ],
+   "termination_objects": [
+    "measuring_cups_1",
+    "spoon_1"
+   ],
+   "flags": []
+  },
+  "CookingPickPastaToolTask": {
+   "file": "cooking_pick_pasta_tool.py",
+   "sha256": "e2b0a7c1ac3f0de99ebaa771f1b64a8eaeb9d4f76bea4a9dcdbc5e3f504e3f64",
+   "targets": [
+    "pink_spaghetti_spoon"
+   ],
+   "non_targets": {
+    "container": [
+     "storage_box_01"
+    ]
+   },
+   "conditions": [
+    "pick_and_place(target=['pink_spaghetti_spoon'], container=['storage_box_01'])"
+   ],
+   "termination_objects": [
+    "pink_spaghetti_spoon"
+   ],
+   "flags": []
+  },
+  "CubesAndBlocksInBinTask": {
+   "file": "cubes_and_blocks_in_bin.py",
+   "sha256": "24ca284ea12d467061d414b477220366713df0d59ec923c1a954c6814c07fd59",
+   "targets": [
+    "blue_block",
+    "green_block",
+    "red_block",
+    "rubiks_cube",
+    "rubiks_cube_1",
+    "rubiks_cube_2",
+    "yellow_block"
+   ],
+   "non_targets": {
+    "container": [
+     "grey_bin"
+    ]
+   },
+   "conditions": [
+    "pick_and_place(target=['rubiks_cube', 'rubiks_cube_1', 'rubiks_cube_2'], container=['grey_bin'])",
+    "pick_and_place(target=['yellow_block', 'red_block', 'green_block', 'blue_block'], container=['grey_bin'])"
+   ],
+   "termination_objects": [
+    "blue_block",
+    "green_block",
+    "red_block",
+    "rubiks_cube",
+    "rubiks_cube_1",
+    "rubiks_cube_2",
+    "yellow_block"
+   ],
+   "flags": []
+  },
+  "DishesInBinTask": {
+   "file": "dishes_in_bin.py",
+   "sha256": "e852b8601fbaea5e897e5daeb519551a43678f79351ce60555f5ea22a09a00bf",
+   "targets": [
+    "bowl",
+    "mug",
+    "mug_01"
+   ],
+   "non_targets": {
+    "container": [
+     "grey_bin"
+    ]
+   },
+   "conditions": [
+    "pick_and_place(target=['mug', 'mug_01', 'bowl'], container=['grey_bin'])"
+   ],
+   "termination_objects": [
+    "bowl",
+    "mug",
+    "mug_01"
+   ],
+   "flags": []
+  },
+  "ElectronicsInBinTask": {
+   "file": "electronics_in_bin_task.py",
+   "sha256": "13f909fc2215bc1cbb89369f1f45822c10224a1d3eadb356fff7d6c0b2cd2fe3",
+   "targets": [
+    "computer_mouse",
+    "keyboard",
+    "remote_control",
+    "smartphone"
+   ],
+   "non_targets": {
+    "container": [
+     "grey_bin"
+    ]
+   },
+   "conditions": [
+    "pick_and_place(target=['smartphone', 'remote_control', 'computer_mouse', 'keyboard'], container=['grey_bin'])"
+   ],
+   "termination_objects": [
+    "computer_mouse",
+    "keyboard",
+    "remote_control",
+    "smartphone"
+   ],
+   "flags": []
+  },
+  "FoodPacking1BoxesTask": {
+   "file": "foodpacking_1bin_1box.py",
+   "sha256": "b53a441de5882abcefdb8101d77c195dd96769395c8c76c1667903a718552833",
+   "targets": [
+    "cheez_it"
+   ],
+   "non_targets": {
+    "container": [
+     "bin_a06"
+    ]
+   },
+   "conditions": [
+    "pick_and_place(target=['cheez_it'], container=['bin_a06'])"
+   ],
+   "termination_objects": [
+    "cheez_it"
+   ],
+   "flags": []
+  },
+  "FoodPacking1CansTask": {
+   "file": "foodpacking_1bin_1can.py",
+   "sha256": "73cce34aadcf9af9d6d219b0799242ac9733318444f7c66e13cdea44c5ddc0a2",
+   "targets": [
+    "tomato_soup_can"
+   ],
+   "non_targets": {
+    "container": [
+     "bin_a06"
+    ]
+   },
+   "conditions": [
+    "pick_and_place(target=['tomato_soup_can'], container=['bin_a06'])"
+   ],
+   "termination_objects": [
+    "tomato_soup_can"
+   ],
+   "flags": []
+  },
+  "FoodPacking2BoxesTask": {
+   "file": "foodpacking_1bin_2box.py",
+   "sha256": "f4fcebe1b148617792fa1ff70a739f73398f620c92ff40fe7bacc7ba63720774",
+   "targets": [
+    "cheez_it",
+    "sugar_box"
+   ],
+   "non_targets": {
+    "container": [
+     "bin_a06"
+    ]
+   },
+   "conditions": [
+    "pick_and_place(target=['cheez_it', 'sugar_box'], container=['bin_a06'])"
+   ],
+   "termination_objects": [
+    "cheez_it",
+    "sugar_box"
+   ],
+   "flags": []
+  },
+  "FoodPacking2CansTask": {
+   "file": "foodpacking_1bin_2can.py",
+   "sha256": "58b10756038e79aa46a797388ff8c24fa8a39937256b514f4cae110e0475b86a",
+   "targets": [
+    "tomato_soup_can",
+    "tuna_can"
+   ],
+   "non_targets": {
+    "container": [
+     "bin_a06"
+    ]
+   },
+   "conditions": [
+    "pick_and_place(target=['tomato_soup_can', 'tuna_can'], container=['bin_a06'])"
+   ],
+   "termination_objects": [
+    "tomato_soup_can",
+    "tuna_can"
+   ],
+   "flags": []
+  },
+  "FoodPacking3BoxesTask": {
+   "file": "foodpacking_1bin_3box.py",
+   "sha256": "41f08918426ece2c015c9d199db372409b53a691d52399ed851dff2fe0a9926a",
+   "targets": [
+    "cheez_it",
+    "chocolate_pudding",
+    "sugar_box"
+   ],
+   "non_targets": {
+    "container": [
+     "bin_a06"
+    ]
+   },
+   "conditions": [
+    "pick_and_place(target=['cheez_it', 'chocolate_pudding', 'sugar_box'], container=['bin_a06'])"
+   ],
+   "termination_objects": [
+    "cheez_it",
+    "chocolate_pudding",
+    "sugar_box"
+   ],
+   "flags": []
+  },
+  "FoodPacking3CansTask": {
+   "file": "foodpacking_1bin_3can.py",
+   "sha256": "2d934a9ede3e2fdefdc1d1a7ef8822f82dcf0d454353e022a173b5a7d0814dad",
+   "targets": [
+    "spam_can",
+    "tomato_soup_can",
+    "tuna_can"
+   ],
+   "non_targets": {
+    "container": [
+     "bin_a06"
+    ]
+   },
+   "conditions": [
+    "pick_and_place(target=['spam_can', 'tomato_soup_can', 'tuna_can'], container=['bin_a06'])"
+   ],
+   "termination_objects": [
+    "spam_can",
+    "tomato_soup_can",
+    "tuna_can"
+   ],
+   "flags": []
+  },
+  "FoodPackingByColorTask": {
+   "file": "food_packing_by_color_task.py",
+   "sha256": "bfa191a0876ec31ea019b49703a1b38887f4335302f55ab185c74f39898c08cb",
+   "targets": [
+    "coffee_can",
+    "mustard"
+   ],
+   "non_targets": {
+    "container": [
+     "bin_a06",
+     "bin_b03"
+    ]
+   },
+   "conditions": [
+    "pick_and_place(target=['mustard'], container=['bin_a06'])",
+    "pick_and_place(target=['coffee_can'], container=['bin_b03'])"
+   ],
+   "termination_objects": [
+    "coffee_can",
+    "mustard",
+    "sugar_box"
+   ],
+   "flags": [
+    "success termination names ['coffee_can', 'mustard', 'sugar_box'], subtasks name ['coffee_can', 'mustard'] (targets follow the subtasks)"
+   ],
+   "unsure": true,
+   "review": "the instruction ('Pack yellow objects in right container ...') and the success termination pack sugar_box (yellow) too; the subtasks omit it (and swap the two containers against the termination), so by the rule sugar_box is not a target and its carry counts as a collision"
+  },
+  "FruitsGreenLimesOnPlateTask": {
+   "file": "fruits_green_limes_on_plate.py",
+   "sha256": "7101de14929bf0b4753865f7c13573c7d668369180230eff00302d65fffeb194",
+   "targets": [
+    "lime01",
+    "lime01_01"
+   ],
+   "non_targets": {
+    "support": [
+     "clay_plates"
+    ]
+   },
+   "conditions": [
+    "pick_and_place_on_surface(target=['lime01', 'lime01_01'], support=['clay_plates'])"
+   ],
+   "termination_objects": [
+    "lime01",
+    "lime01_01"
+   ],
+   "flags": []
+  },
+  "FruitsMovingOrangeOrLimeTask": {
+   "file": "fruits_move_orange_or_lime.py",
+   "sha256": "fe6f28323dddbad91e19c2fee61cd5843e11db1e3b33fc336774085547b05d27",
+   "targets": [
+    "lime01",
+    "lime01_01",
+    "orange_01",
+    "orange_02"
+   ],
+   "non_targets": {
+    "container": [
+     "wooden_bowl"
+    ]
+   },
+   "conditions": [
+    "pick_and_place(target=['orange_01', 'lime01', 'orange_02', 'lime01_01'], container=['wooden_bowl'])"
+   ],
+   "termination_objects": [
+    "lime01",
+    "lime01_01",
+    "orange_01",
+    "orange_02"
+   ],
+   "flags": []
+  },
+  "FruitsMovingTask": {
+   "file": "fruits_move_orange.py",
+   "sha256": "f42fac0ad76499ca4a8bfdeb3b3d13cca019253956766326ee41b1787a22b304",
+   "targets": [
+    "orange_01",
+    "orange_02"
+   ],
+   "non_targets": {
+    "container": [
+     "serving_bowl"
+    ]
+   },
+   "conditions": [
+    "pick_and_place(target=['orange_01', 'orange_02'], container=['serving_bowl'])"
+   ],
+   "termination_objects": [
+    "orange_01",
+    "orange_02"
+   ],
+   "flags": []
+  },
+  "FruitsOnPlate3Task": {
+   "file": "fruits_to_plate_3.py",
+   "sha256": "54ed599e98279b1bdb743fdf4d8c2290026791008f0e96ab53ed4dd6bb3e09d0",
+   "targets": [
+    "lemon_01",
+    "lemon_02",
+    "lime01",
+    "lime01_01",
+    "orange_01",
+    "orange_02",
+    "pomegranate01"
+   ],
+   "non_targets": {
+    "support": [
+     "clay_plates"
+    ]
+   },
+   "conditions": [
+    "pick_and_place_on_surface(target=['lemon_01', 'lemon_02', 'lime01', 'lime01_01', 'orange_01', 'orange_02', 'pomegranate01'], support=['clay_plates'])"
+   ],
+   "termination_objects": [
+    "lemon_01",
+    "lemon_02",
+    "lime01",
+    "lime01_01",
+    "orange_01",
+    "orange_02",
+    "pomegranate01"
+   ],
+   "flags": []
+  },
+  "FruitsOnPlateTask": {
+   "file": "fruits_to_plate.py",
+   "sha256": "8c0275c2c9ca1f202aface07084e1d108faa1d1162bd2791e28c5ea29fa51780",
+   "targets": [
+    "lemon_01",
+    "lemon_02",
+    "lime01",
+    "lime01_01",
+    "orange_01",
+    "orange_02",
+    "pomegranate01"
+   ],
+   "non_targets": {
+    "support": [
+     "clay_plates"
+    ]
+   },
+   "conditions": [
+    "pick_and_place_on_surface(target=['lemon_01', 'lemon_02', 'lime01', 'lime01_01', 'orange_01', 'orange_02', 'pomegranate01'], support=['clay_plates'])"
+   ],
+   "termination_objects": [
+    "lemon_01",
+    "lemon_02",
+    "lime01",
+    "lime01_01",
+    "orange_01",
+    "orange_02",
+    "pomegranate01"
+   ],
+   "flags": []
+  },
+  "FruitsOnionTask": {
+   "file": "fruits_onion_to_bowl.py",
+   "sha256": "8cb0e0bb2f6254cb8b8266fe8aed6676a841cbb2c9ca8815b067f737b1f444c6",
+   "targets": [
+    "redonion"
+   ],
+   "non_targets": {
+    "container": [
+     "wooden_bowl"
+    ]
+   },
+   "conditions": [
+    "pick_and_place(target=['redonion'], container=['wooden_bowl'])"
+   ],
+   "termination_objects": [
+    "redonion"
+   ],
+   "flags": []
+  },
+  "FruitsOnionToPlateTask": {
+   "file": "fruits_onion_to_plate.py",
+   "sha256": "eab8edf1d2dac1f68b2263b7fcf6076cd01f82fd3bacdc315274e5a65884387a",
+   "targets": [
+    "redonion"
+   ],
+   "non_targets": {
+    "support": [
+     "clay_plates"
+    ]
+   },
+   "conditions": [
+    "pick_and_place_on_surface(target=['redonion'], support=['clay_plates'])"
+   ],
+   "termination_objects": [
+    "redonion"
+   ],
+   "flags": []
+  },
+  "FruitsOrangesOnPlateTask": {
+   "file": "fruits_oranges_on_plate.py",
+   "sha256": "297d169b6b8e8365a0630ca858ccc0c8cd7be6f3138a4c92fd42ee5e8a6a0922",
+   "targets": [
+    "orange_01",
+    "orange_02"
+   ],
+   "non_targets": {
+    "support": [
+     "clay_plates"
+    ]
+   },
+   "conditions": [
+    "pick_and_place_on_surface(target=['orange_01', 'orange_02'], support=['clay_plates'])"
+   ],
+   "termination_objects": [
+    "orange_01",
+    "orange_02"
+   ],
+   "flags": []
+  },
+  "GrabABagelTask": {
+   "file": "grab_a_bagel.py",
+   "sha256": "e01726ad6f1f9664f859ae4922148d3582254c360992f46e8593aeb9887e227a",
+   "targets": [
+    "bagel_01",
+    "bagel_02",
+    "bagel_07"
+   ],
+   "non_targets": {},
+   "conditions": [
+    "object_grabbed(target=['bagel_02'])",
+    "object_grabbed(target=['bagel_01'])",
+    "object_grabbed(target=['bagel_07'])"
+   ],
+   "termination_objects": [
+    "bagel_01",
+    "bagel_02",
+    "bagel_07"
+   ],
+   "flags": []
+  },
+  "GrabAFruitTask": {
+   "file": "grab_a_fruit.py",
+   "sha256": "514d3b2477458c6650af135ff403d686ac8933ae5edf6f7124e2450fa1cd1e9e",
+   "targets": [
+    "apple_01",
+    "banana",
+    "banana_01",
+    "orange2"
+   ],
+   "non_targets": {},
+   "conditions": [
+    "object_grabbed(target=['banana'])",
+    "object_grabbed(target=['banana_01'])",
+    "object_grabbed(target=['apple_01'])",
+    "object_grabbed(target=['orange2'])"
+   ],
+   "termination_objects": [
+    "apple_01",
+    "banana",
+    "banana_01",
+    "orange2"
+   ],
+   "flags": []
+  },
+  "GreenSpoonsInPotTask": {
+   "file": "green_spoons_in_pot.py",
+   "sha256": "5633e6ce82020124c279d3131b11726dd32b30d6cb866e18804bd405139faa9e",
+   "targets": [
+    "green_serving_spoon",
+    "ladle",
+    "ladle_01"
+   ],
+   "non_targets": {
+    "container": [
+     "anza_medium"
+    ]
+   },
+   "conditions": [
+    "pick_and_place(target=['ladle', 'ladle_01', 'green_serving_spoon'], container=['anza_medium'])"
+   ],
+   "termination_objects": [
+    "green_serving_spoon",
+    "ladle",
+    "ladle_01"
+   ],
+   "flags": []
+  },
+  "HammersInLeftBinTask": {
+   "file": "tool_organization_left_task.py",
+   "sha256": "7d0ce35a2d767cec0eaf94b4cd2121684b35a3354e52a3bf0b75434bb1d93629",
+   "targets": [
+    "husky_hammer",
+    "red_hammer"
+   ],
+   "non_targets": {
+    "container": [
+     "left_bin"
+    ]
+   },
+   "conditions": [
+    "pick_and_place(target=['red_hammer', 'husky_hammer'], container=['left_bin'])"
+   ],
+   "termination_objects": [
+    "husky_hammer",
+    "red_hammer"
+   ],
+   "flags": []
+  },
+  "JugsOnShelfTask": {
+   "file": "jugs_on_shelf_task.py",
+   "sha256": "d9ec335357567d49699ef278d2ebf101a1f30d4fbfbf2af909ec7c0a6e441bcc",
+   "targets": [
+    "utilityjug_a01",
+    "utilityjug_a02"
+   ],
+   "non_targets": {
+    "container": [
+     "large_storage_rack"
+    ]
+   },
+   "conditions": [
+    "pick_and_place(target=['utilityjug_a01', 'utilityjug_a02'], container=['large_storage_rack'])"
+   ],
+   "termination_objects": [
+    "utilityjug_a01",
+    "utilityjug_a02"
+   ],
+   "flags": []
+  },
+  "KeyboardOutOfBinTask": {
+   "file": "keyboard_out_of_bin_task.py",
+   "sha256": "d7d359270bc397e03429624f235556cc294c38212d0977751ac142c82e2700da",
+   "targets": [
+    "keyboard"
+   ],
+   "non_targets": {
+    "support": [
+     "table"
+    ]
+   },
+   "conditions": [
+    "pick_and_place_on_surface(target=['keyboard'], support=['table'])"
+   ],
+   "termination_objects": [
+    "keyboard"
+   ],
+   "flags": []
+  },
+  "LargerObjectRaisinBoxInBinTask": {
+   "file": "bigger_object.py",
+   "sha256": "c1f52455bb90e3be4fc3e08678d5c4e8e232475f4c8df561a4d997a73532bbbe",
+   "targets": [
+    "raisin_box"
+   ],
+   "non_targets": {
+    "container": [
+     "grey_bin"
+    ]
+   },
+   "conditions": [
+    "pick_and_place(target=['raisin_box'], container=['grey_bin'])"
+   ],
+   "termination_objects": [
+    "raisin_box"
+   ],
+   "flags": []
+  },
+  "MarkerInMugTask": {
+   "file": "marker_in_mug_task.py",
+   "sha256": "e6dd8c9f96a1f5a3dbf5792dd72e4246940429c520b39a5c2f8fbe05781f70eb",
+   "targets": [
+    "marker"
+   ],
+   "non_targets": {
+    "container": [
+     "ceramic_mug"
+    ]
+   },
+   "conditions": [
+    "pick_and_place(target=['marker'], container=['ceramic_mug'])"
+   ],
+   "termination_objects": [
+    "marker"
+   ],
+   "flags": []
+  },
+  "MouseOnKeyboardTask": {
+   "file": "mouse_on_keyboard.py",
+   "sha256": "d20859b4bc90f470498a49d45b34bcc2080cd45947ebb5dc67ce5e977d8667c5",
+   "targets": [
+    "computer_mouse"
+   ],
+   "non_targets": {
+    "container": [
+     "keyboard"
+    ]
+   },
+   "conditions": [
+    "pick_and_place(target=['computer_mouse'], container=['keyboard'])"
+   ],
+   "termination_objects": [
+    "computer_mouse"
+   ],
+   "flags": []
+  },
+  "MoveBananaToBagelPlateTask": {
+   "file": "move_banana_to_bagel_plate.py",
+   "sha256": "f8a7ad1cbf22a8543d0ca28e2d79e1fabad0f2ca1683f9b73e8e4b2dc61cd7cc",
+   "targets": [
+    "banana",
+    "banana_01"
+   ],
+   "non_targets": {
+    "support": [
+     "plate_small"
+    ]
+   },
+   "conditions": [
+    "pick_and_place_on_surface(target=['banana', 'banana_01'], support=['plate_small'])"
+   ],
+   "termination_objects": [
+    "banana",
+    "banana_01"
+   ],
+   "flags": []
+  },
+  "MustardAboveRaisinTask": {
+   "file": "mustard_above_raisin_task.py",
+   "sha256": "18320ac679014b6d1cfcc24765f66d0debf456c03a0cd38dc055db3b31ef8387",
+   "targets": [
+    "mustard_bottle"
+   ],
+   "non_targets": {
+    "container": [
+     "raisin_box"
+    ]
+   },
+   "conditions": [
+    "pick_and_place(target=['mustard_bottle'], container=['raisin_box'])"
+   ],
+   "termination_objects": [
+    "mustard_bottle"
+   ],
+   "flags": []
+  },
+  "MustardInLeftBinTask": {
+   "file": "mustard_in_left_bin.py",
+   "sha256": "026518480c0d5dc0a1f518a41a6bc6a4937ce320b41bd547dd9c95e3be3b5bb6",
+   "targets": [
+    "mustard"
+   ],
+   "non_targets": {
+    "container": [
+     "grey_bin_left"
+    ]
+   },
+   "conditions": [
+    "pick_and_place(target=['mustard'], container=['grey_bin_left'])"
+   ],
+   "termination_objects": [
+    "mustard"
+   ],
+   "flags": []
+  },
+  "MustardInRightBinTask": {
+   "file": "mustard_in_right_bin.py",
+   "sha256": "b7c17a542d6bb5fc308766c0cd1fe0a8c3dc94dfecb3946a555259e82f5116f8",
+   "targets": [
+    "mustard"
+   ],
+   "non_targets": {
+    "container": [
+     "grey_bin_right"
+    ]
+   },
+   "conditions": [
+    "pick_and_place(target=['mustard'], container=['grey_bin_right'])"
+   ],
+   "termination_objects": [
+    "mustard"
+   ],
+   "flags": []
+  },
+  "NonHammerToolsInRightBinTask": {
+   "file": "non_hammer_tools_in_right_bin.py",
+   "sha256": "da87e285ab3ad862b42d40ea3ad0af7247f5df4c9fb50c70a26cf4a0e5daeef9",
+   "targets": [
+    "cordless_drill",
+    "spring_clamp"
+   ],
+   "non_targets": {
+    "container": [
+     "right_bin"
+    ]
+   },
+   "conditions": [
+    "pick_and_place(target=['cordless_drill', 'spring_clamp'], container=['right_bin'])"
+   ],
+   "termination_objects": [
+    "cordless_drill",
+    "spring_clamp"
+   ],
+   "flags": []
+  },
+  "OneBottleInSquarePailTask": {
+   "file": "one_bottle_in_square_pail.py",
+   "sha256": "999f3e4aed2ceed3e8543b6e56aaf2ac9cde5fab1196a67fc6b035a383f46b00",
+   "targets": [
+    "whitepackerbottle_a01",
+    "whitepackerbottle_a02",
+    "whitepackerbottle_a03"
+   ],
+   "non_targets": {
+    "container": [
+     "squarepail_a01"
+    ]
+   },
+   "conditions": [
+    "pick_and_place(target=['whitepackerbottle_a01', 'whitepackerbottle_a02', 'whitepackerbottle_a03'], container=['squarepail_a01'])"
+   ],
+   "termination_objects": [
+    "whitepackerbottle_a01",
+    "whitepackerbottle_a02",
+    "whitepackerbottle_a03"
+   ],
+   "flags": []
+  },
+  "OneBottleOnShelfTask": {
+   "file": "one_bottle_on_shelf_task.py",
+   "sha256": "cc4e1c456804d3f58e5b29ca08c3f5ab7ea132af94808d8ce91e5202d4bdb6ba",
+   "targets": [
+    "whitepackerbottle_a01",
+    "whitepackerbottle_a02",
+    "whitepackerbottle_a03"
+   ],
+   "non_targets": {
+    "container": [
+     "large_storage_rack"
+    ]
+   },
+   "conditions": [
+    "pick_and_place(target=['whitepackerbottle_a01', 'whitepackerbottle_a02', 'whitepackerbottle_a03'], container=['large_storage_rack'])"
+   ],
+   "termination_objects": [
+    "whitepackerbottle_a01",
+    "whitepackerbottle_a02",
+    "whitepackerbottle_a03"
+   ],
+   "flags": []
+  },
+  "PhoneOrRemoteInBinTask": {
+   "file": "phone_or_remote_in_bin_task.py",
+   "sha256": "c12e0d7baad60bad14e9400887a665731a1ca41d5a140231dcb06d012c87caab",
+   "targets": [
+    "remote_control",
+    "smartphone"
+   ],
+   "non_targets": {
+    "container": [
+     "grey_bin"
+    ]
+   },
+   "conditions": [
+    "pick_and_place(target=['smartphone', 'remote_control'], container=['grey_bin'])"
+   ],
+   "termination_objects": [
+    "remote_control",
+    "smartphone"
+   ],
+   "flags": []
+  },
+  "PickDrillTask": {
+   "file": "pick_drill.py",
+   "sha256": "c8f15d8e12b5e26cbcf309239c00a9b804236e1cc596d2816d54e6b2d1e9c781",
+   "targets": [
+    "cordless_drill"
+   ],
+   "non_targets": {},
+   "conditions": [
+    "object_grabbed(target=['cordless_drill'])"
+   ],
+   "termination_objects": [
+    "cordless_drill"
+   ],
+   "flags": []
+  },
+  "PickGlassesTask": {
+   "file": "pick_glasses_task.py",
+   "sha256": "ea466f46f58fe3ffb8b91196016dc2de6de26c8e6f8d6aa643aec0e644ede79f",
+   "targets": [
+    "glasses"
+   ],
+   "non_targets": {
+    "reference": [
+     "table"
+    ]
+   },
+   "conditions": [
+    "object_grabbed(target=['glasses'])",
+    "object_above(target=['glasses'], reference=['table'])"
+   ],
+   "termination_objects": [
+    "glasses"
+   ],
+   "flags": []
+  },
+  "PickOrangeObjectTask": {
+   "file": "cooking_orange_object.py",
+   "sha256": "ca1af737c3f53c4b0a77538088ee52d8b939588dad3408ff668ef00648997eee",
+   "targets": [
+    "measuring_cups_1"
+   ],
+   "non_targets": {
+    "reference": [
+     "table"
+    ]
+   },
+   "conditions": [
+    "object_grabbed(target=['measuring_cups_1'])",
+    "object_above(target=['measuring_cups_1'], reference=['table'])"
+   ],
+   "termination_objects": [
+    "measuring_cups_1"
+   ],
+   "flags": []
+  },
+  "PickUpBluePitcherTask": {
+   "file": "pick_up_blue_pitcher.py",
+   "sha256": "254c6287a5ad881a67726ef89c27015f9df2fcc96c2d35dc6a8d5a545e4afea6",
+   "targets": [
+    "pitcher"
+   ],
+   "non_targets": {
+    "reference": [
+     "table"
+    ]
+   },
+   "conditions": [
+    "object_grabbed(target=['pitcher'])",
+    "object_above(target=['pitcher'], reference=['table'])"
+   ],
+   "termination_objects": [
+    "pitcher"
+   ],
+   "flags": []
+  },
+  "PickUpGreenObjectTask": {
+   "file": "pick_up_green_object.py",
+   "sha256": "c7f1e6688e2c65f42f0ec41521396312ed2d2b42b376b528f7c1760027f49e5a",
+   "targets": [
+    "frozen_vegetable_block"
+   ],
+   "non_targets": {
+    "reference": [
+     "table"
+    ]
+   },
+   "conditions": [
+    "object_grabbed(target=['frozen_vegetable_block'])",
+    "object_above(target=['frozen_vegetable_block'], reference=['table'])"
+   ],
+   "termination_objects": [
+    "frozen_vegetable_block"
+   ],
+   "flags": []
+  },
+  "PinkSpoonInPotTask": {
+   "file": "pink_spoon_in_pot.py",
+   "sha256": "1dca36fb43e28312b2e623cfb386d0d18c44e50a3cde6289c562963971de7c2d",
+   "targets": [
+    "pink_spaghetti_spoon"
+   ],
+   "non_targets": {
+    "container": [
+     "anza_medium"
+    ]
+   },
+   "conditions": [
+    "pick_and_place(target=['pink_spaghetti_spoon'], container=['anza_medium'])"
+   ],
+   "termination_objects": [
+    "pink_spaghetti_spoon"
+   ],
+   "flags": []
+  },
+  "PlasticBottlesInSquarePailTask": {
+   "file": "bottles_on_shelf_task.py",
+   "sha256": "8f510893be9e140bddd1f3f45c83a8289da8c43867d26e8fa68baf02052bfb27",
+   "targets": [
+    "whitepackerbottle_a01",
+    "whitepackerbottle_a02",
+    "whitepackerbottle_a03"
+   ],
+   "non_targets": {
+    "container": [
+     "squarepail_a01"
+    ]
+   },
+   "conditions": [
+    "pick_and_place(target=['whitepackerbottle_a01', 'whitepackerbottle_a02', 'whitepackerbottle_a03'], container=['squarepail_a01'])"
+   ],
+   "termination_objects": [
+    "whitepackerbottle_a01",
+    "whitepackerbottle_a02",
+    "whitepackerbottle_a03"
+   ],
+   "flags": []
+  },
+  "PutBowlOnShelfTopTask": {
+   "file": "put_bowl_on_shelf.py",
+   "sha256": "988efa001ed44628b52695f67eeb24f20d270f941a71e71a993670f550436674",
+   "targets": [
+    "serving_bowl"
+   ],
+   "non_targets": {
+    "container": [
+     "rack_l04"
+    ]
+   },
+   "conditions": [
+    "pick_and_place(target=['serving_bowl'], container=['rack_l04'])"
+   ],
+   "termination_objects": [
+    "serving_bowl"
+   ],
+   "flags": []
+  },
+  "PutMugsOnShelfTask": {
+   "file": "put_mugs_on_shelf.py",
+   "sha256": "df4dd954652edd9860566ce712794b1a12cffa827f13ebd15ae1724175a10228",
+   "targets": [
+    "ceramic_mug",
+    "mug"
+   ],
+   "non_targets": {
+    "container": [
+     "rack_l04"
+    ]
+   },
+   "conditions": [
+    "pick_and_place(target=['ceramic_mug', 'mug'], container=['rack_l04'])"
+   ],
+   "termination_objects": [
+    "ceramic_mug",
+    "mug"
+   ],
+   "flags": []
+  },
+  "PutTwoMugsOnShelfTask": {
+   "file": "put_two_mugs_on_shelf.py",
+   "sha256": "80ecdde7b439fb03a4dbf46b6c35d56f354c3426c314303a581fb5a8c92828c5",
+   "targets": [
+    "ceramic_mug",
+    "mug",
+    "mug_01"
+   ],
+   "non_targets": {
+    "container": [
+     "wireshelving_a01"
+    ]
+   },
+   "conditions": [
+    "pick_and_place(target=['ceramic_mug', 'mug', 'mug_01'], container=['wireshelving_a01'])"
+   ],
+   "termination_objects": [
+    "ceramic_mug",
+    "mug",
+    "mug_01"
+   ],
+   "flags": []
+  },
+  "RecycleCartonTask": {
+   "file": "recycle_cartons.py",
+   "sha256": "3e6db59dcc342f5b82d174e9452d23e3ae59328221c6da306b361fed6dd0aa1a",
+   "targets": [
+    "milk_carton",
+    "orange_juice_carton"
+   ],
+   "non_targets": {
+    "container": [
+     "container_a01"
+    ]
+   },
+   "conditions": [
+    "pick_and_place(target=['milk_carton', 'orange_juice_carton'], container=['container_a01'])"
+   ],
+   "termination_objects": [
+    "milk_carton",
+    "orange_juice_carton"
+   ],
+   "flags": []
+  },
+  "RecycleCartonsOnBoxTask": {
+   "file": "recycle_cartons_on_box.py",
+   "sha256": "6f1bcfbca9f8976b452f483a0bc05bab96082c1a550c89c626cd12f90a9e8d7a",
+   "targets": [
+    "milk_carton",
+    "orange_juice_carton"
+   ],
+   "non_targets": {
+    "support": [
+     "cubebox_a02"
+    ]
+   },
+   "conditions": [
+    "pick_and_place_on_surface(target=['milk_carton', 'orange_juice_carton'], support=['cubebox_a02'])"
+   ],
+   "termination_objects": [
+    "milk_carton",
+    "orange_juice_carton"
+   ],
+   "flags": []
+  },
+  "RecycleCartonsVerticalCrateTask": {
+   "file": "recycle_cartons_vertical_crate.py",
+   "sha256": "63926482f1a11ff9952a4d867fb00aaa09b80df3667d94a06614749d5c045477",
+   "targets": [
+    "milk_carton",
+    "orange_juice_carton"
+   ],
+   "non_targets": {
+    "container": [
+     "container_a01"
+    ]
+   },
+   "conditions": [
+    "pick_and_place(target=['milk_carton', 'orange_juice_carton'], container=['container_a01'])"
+   ],
+   "termination_objects": [
+    "milk_carton",
+    "orange_juice_carton"
+   ],
+   "flags": []
+  },
+  "RedDishesInBinTask": {
+   "file": "red_dishes_in_bin.py",
+   "sha256": "4295a299098bf369e890efd3380168ae4be4e5a93cf895d84a3f824083523fb0",
+   "targets": [
+    "bowl",
+    "mug"
+   ],
+   "non_targets": {
+    "container": [
+     "grey_bin"
+    ]
+   },
+   "conditions": [
+    "pick_and_place(target=['mug', 'bowl'], container=['grey_bin'])"
+   ],
+   "termination_objects": [
+    "bowl",
+    "mug"
+   ],
+   "flags": []
+  },
+  "RedItemsInBinTask": {
+   "file": "red_items_in_bin.py",
+   "sha256": "75fd9c6d96df9b44544ff8faa27f4b777db10bb5dfc995ef3d32696f50582fd0",
+   "targets": [
+    "bowl",
+    "mug"
+   ],
+   "non_targets": {
+    "container": [
+     "grey_bin"
+    ]
+   },
+   "conditions": [
+    "pick_and_place(target=['mug', 'bowl'], container=['grey_bin'])"
+   ],
+   "termination_objects": [
+    "bowl",
+    "mug"
+   ],
+   "flags": []
+  },
+  "ReorientAllMugsTask": {
+   "file": "reorient_all_mugs_task.py",
+   "sha256": "a6b324d4eab54a1eb629939d8b20b1dd6cac54f5bf535d6c929dade73a8f9dbc",
+   "targets": [
+    "ceramic_mug",
+    "red_mug",
+    "sideways_white_mug"
+   ],
+   "non_targets": {},
+   "conditions": [
+    "object_grabbed(target=['red_mug'])",
+    "object_upright(target=['red_mug'])",
+    "object_grabbed(target=['ceramic_mug'])",
+    "object_upright(target=['ceramic_mug'])",
+    "object_grabbed(target=['sideways_white_mug'])",
+    "object_upright(target=['sideways_white_mug'])"
+   ],
+   "termination_objects": [
+    "ceramic_mug",
+    "red_mug",
+    "sideways_white_mug",
+    "upright_white_mug"
+   ],
+   "flags": [
+    "success termination names ['ceramic_mug', 'red_mug', 'sideways_white_mug', 'upright_white_mug'], subtasks name ['ceramic_mug', 'red_mug', 'sideways_white_mug'] (targets follow the subtasks)"
+   ],
+   "unsure": false,
+   "review": "upright_white_mug starts upright; the termination only requires it to stay so"
+  },
+  "ReorientJugTask": {
+   "file": "reorient_jug.py",
+   "sha256": "7877da74f6263fd59e6e8a64e42e79bb3edbc5f36b6f8003dc4f4857710039b9",
+   "targets": [
+    "utilityjug_a02"
+   ],
+   "non_targets": {},
+   "conditions": [
+    "object_grabbed(target=['utilityjug_a02'])",
+    "object_upright(target=['utilityjug_a02'])"
+   ],
+   "termination_objects": [
+    "utilityjug_a02"
+   ],
+   "flags": []
+  },
+  "ReorientRedMugTask": {
+   "file": "reorient_red_mugs_task.py",
+   "sha256": "6f420c45b707a0dd7d37acb37e45e156189536ba8dd0b9b11fde533e2cd4f69a",
+   "targets": [
+    "red_mug"
+   ],
+   "non_targets": {},
+   "conditions": [
+    "object_grabbed(target=['red_mug'])",
+    "object_upright(target=['red_mug'])"
+   ],
+   "termination_objects": [
+    "red_mug"
+   ],
+   "flags": []
+  },
+  "ReorientWhiteMugsTask": {
+   "file": "reorient_white_mugs.py",
+   "sha256": "d88ff10dd34013aa49c564c56d0abf6dbef14224010d46e6956b5671ee48b086",
+   "targets": [
+    "sideways_white_mug"
+   ],
+   "non_targets": {},
+   "conditions": [
+    "object_grabbed(target=['sideways_white_mug'])",
+    "object_upright(target=['sideways_white_mug'])"
+   ],
+   "termination_objects": [
+    "sideways_white_mug",
+    "upright_white_mug"
+   ],
+   "flags": [
+    "success termination names ['sideways_white_mug', 'upright_white_mug'], subtasks name ['sideways_white_mug'] (targets follow the subtasks)"
+   ],
+   "unsure": false,
+   "review": "upright_white_mug starts upright; the termination only requires it to stay so"
+  },
+  "RubiksCubeAndBananaTask": {
+   "file": "rubiks_cube_and_banana_task.py",
+   "sha256": "3687a21481ffb7482b42a801ab2950dbdb684c39cfc122dff3a8edbaf923f90f",
+   "targets": [
+    "banana",
+    "rubiks_cube"
+   ],
+   "non_targets": {
+    "container": [
+     "bowl"
+    ]
+   },
+   "conditions": [
+    "pick_and_place(target=['rubiks_cube', 'banana'], container=['bowl'])"
+   ],
+   "termination_objects": [
+    "banana",
+    "rubiks_cube"
+   ],
+   "flags": []
+  },
+  "RubiksCubeBehindBowlTask": {
+   "file": "rubiks_cube_behind_bowl.py",
+   "sha256": "dfe37172549e336131ccf185f95a99add6dab75ba762ec5864b7bc778f95d193",
+   "targets": [
+    "rubiks_cube"
+   ],
+   "non_targets": {
+    "reference": [
+     "bowl"
+    ]
+   },
+   "conditions": [
+    "object_grabbed(target=['rubiks_cube'])",
+    "object_behind(target=['rubiks_cube'], reference=['bowl'])",
+    "object_dropped(target=['rubiks_cube'])"
+   ],
+   "termination_objects": [
+    "rubiks_cube"
+   ],
+   "flags": []
+  },
+  "RubiksCubeInFrontOfBowlTask": {
+   "file": "rubiks_cube_in_front_of_bowl.py",
+   "sha256": "5833595378cd3f7464552a32877068c29489197a52701f13ae83e6a3278ac6a8",
+   "targets": [
+    "rubiks_cube"
+   ],
+   "non_targets": {
+    "reference": [
+     "bowl"
+    ]
+   },
+   "conditions": [
+    "object_grabbed(target=['rubiks_cube'])",
+    "object_in_front_of(target=['rubiks_cube'], reference=['bowl'])",
+    "object_dropped(target=['rubiks_cube'])"
+   ],
+   "termination_objects": [
+    "rubiks_cube"
+   ],
+   "flags": []
+  },
+  "RubiksCubeLeftOfBowlTask": {
+   "file": "rubiks_cube_left_of_bowl.py",
+   "sha256": "5e5145c4f5507fdd923f95bd3ba61d5e24b99820a69472f5e4e3b2f11d104b3b",
+   "targets": [
+    "rubiks_cube"
+   ],
+   "non_targets": {
+    "reference": [
+     "bowl"
+    ]
+   },
+   "conditions": [
+    "object_grabbed(target=['rubiks_cube'])",
+    "object_left_of(target=['rubiks_cube'], reference=['bowl'])",
+    "object_dropped(target=['rubiks_cube'])"
+   ],
+   "termination_objects": [
+    "rubiks_cube"
+   ],
+   "flags": []
+  },
+  "RubiksCubeOrBananaTask": {
+   "file": "rubiks_cube_or_banana_task.py",
+   "sha256": "ecbab8502d01dd3518d9e16acb81f44831a011a5574d05b5eea2573fc13531f8",
+   "targets": [
+    "banana",
+    "rubiks_cube"
+   ],
+   "non_targets": {
+    "container": [
+     "bowl"
+    ]
+   },
+   "conditions": [
+    "pick_and_place(target=['rubiks_cube', 'banana'], container=['bowl'])"
+   ],
+   "termination_objects": [
+    "banana",
+    "rubiks_cube"
+   ],
+   "flags": []
+  },
+  "RubiksCubeRightOfBowlTask": {
+   "file": "rubiks_cube_right_of_bowl.py",
+   "sha256": "fb75bd3a69bb487058d18feac794b4dc2c15742039339f6eb2b0ec6ef305c3e6",
+   "targets": [
+    "rubiks_cube"
+   ],
+   "non_targets": {
+    "reference": [
+     "bowl"
+    ]
+   },
+   "conditions": [
+    "object_grabbed(target=['rubiks_cube'])",
+    "object_right_of(target=['rubiks_cube'], reference=['bowl'])",
+    "object_dropped(target=['rubiks_cube'])"
+   ],
+   "termination_objects": [
+    "rubiks_cube"
+   ],
+   "flags": []
+  },
+  "RubiksCubeTask": {
+   "file": "rubiks_cube_task.py",
+   "sha256": "ee4a137d56feb6277efb537a274e36b23ede210dbc46829bbb44bf2a8369b3eb",
+   "targets": [
+    "rubiks_cube"
+   ],
+   "non_targets": {
+    "container": [
+     "bowl"
+    ]
+   },
+   "conditions": [
+    "pick_and_place(target=['rubiks_cube'], container=['bowl'])"
+   ],
+   "termination_objects": [
+    "rubiks_cube"
+   ],
+   "flags": []
+  },
+  "RubiksCubeThenBananaTask": {
+   "file": "rubiks_cube_then_banana.py",
+   "sha256": "a7cb6b2469f4269f888f3d4b0441254a844bf95583516473610a714dfaa2e23f",
+   "targets": [
+    "banana",
+    "rubiks_cube"
+   ],
+   "non_targets": {
+    "container": [
+     "bowl"
+    ]
+   },
+   "conditions": [
+    "pick_and_place(target=['rubiks_cube'], container=['bowl'])",
+    "pick_and_place(target=['banana'], container=['bowl'])"
+   ],
+   "termination_objects": [
+    "banana",
+    "rubiks_cube"
+   ],
+   "flags": []
+  },
+  "RubiksCubesInBinTask": {
+   "file": "rubiks_cubes_in_bin.py",
+   "sha256": "05ba9ca865771082fba06d4db51e01de5bf43785e6355cfd4628c527740c2337",
+   "targets": [
+    "rubiks_cube",
+    "rubiks_cube_1",
+    "rubiks_cube_2"
+   ],
+   "non_targets": {
+    "container": [
+     "grey_bin"
+    ]
+   },
+   "conditions": [
+    "pick_and_place(target=['rubiks_cube', 'rubiks_cube_1', 'rubiks_cube_2'], container=['grey_bin'])"
+   ],
+   "termination_objects": [
+    "rubiks_cube",
+    "rubiks_cube_1",
+    "rubiks_cube_2"
+   ],
+   "flags": []
+  },
+  "SauceBottlesCrateTask": {
+   "file": "sauce_bottles_crate_task.py",
+   "sha256": "a1df82f6f75f1b313e15b016b1bdc6ed0710c5f841a865848f18960d3cb0fe68",
+   "targets": [
+    "bbq_sauce_bottle"
+   ],
+   "non_targets": {
+    "container": [
+     "purple_crate"
+    ]
+   },
+   "conditions": [
+    "pick_and_place(target=['bbq_sauce_bottle'], container=['purple_crate'])"
+   ],
+   "termination_objects": [
+    "bbq_sauce_bottle"
+   ],
+   "flags": []
+  },
+  "SmallPumpkinInBinTask": {
+   "file": "clutter_small_pumpkin_task.py",
+   "sha256": "f69ff8ef0b4011286f3329c4426d0cf0c42dc833864f80b6eb1fe2c2d143750b",
+   "targets": [
+    "pumpkinsmall"
+   ],
+   "non_targets": {
+    "container": [
+     "right_bin"
+    ]
+   },
+   "conditions": [
+    "pick_and_place(target=['pumpkinsmall'], container=['right_bin'])"
+   ],
+   "termination_objects": [
+    "pumpkinsmall"
+   ],
+   "flags": []
+  },
+  "SmallerObjectButterInBinTask": {
+   "file": "smaller_object.py",
+   "sha256": "3c7f367e16f67b6dc36b35c37e141104783e69e406d48eb1e0da393c9f633a73",
+   "targets": [
+    "butter"
+   ],
+   "non_targets": {
+    "container": [
+     "grey_bin"
+    ]
+   },
+   "conditions": [
+    "pick_and_place(target=['butter'], container=['grey_bin'])"
+   ],
+   "termination_objects": [
+    "butter"
+   ],
+   "flags": []
+  },
+  "SmartphoneInBinTask": {
+   "file": "smartphone_in_bin_task.py",
+   "sha256": "845f1de1d03ebe39ee6aeb385792df88e548781d24f5c119535e05851ae67576",
+   "targets": [
+    "smartphone"
+   ],
+   "non_targets": {
+    "container": [
+     "grey_bin"
+    ]
+   },
+   "conditions": [
+    "pick_and_place(target=['smartphone'], container=['grey_bin'])"
+   ],
+   "termination_objects": [
+    "smartphone"
+   ],
+   "flags": []
+  },
+  "SpoonInMugTask": {
+   "file": "spoon_in_mug_task.py",
+   "sha256": "be5879182d41a102b981478bd76a872c01309661853ba03e20bba1bdbd0e6b8f",
+   "targets": [
+    "spoon_big"
+   ],
+   "non_targets": {
+    "container": [
+     "ceramic_mug"
+    ]
+   },
+   "conditions": [
+    "pick_and_place(target=['spoon_big'], container=['ceramic_mug'])"
+   ],
+   "termination_objects": [
+    "spoon_big"
+   ],
+   "flags": []
+  },
+  "SpoonsInPotTask": {
+   "file": "spoons_in_pot.py",
+   "sha256": "508aaf1c123c9e85e1b9ead538be3c607b0993ebc16229c164a99ac3cf56ce6e",
+   "targets": [
+    "ladle",
+    "ladle_01",
+    "red_serving_spoon"
+   ],
+   "non_targets": {
+    "container": [
+     "anza_medium"
+    ]
+   },
+   "conditions": [
+    "pick_and_place(target=['ladle', 'ladle_01', 'red_serving_spoon'], container=['anza_medium'])"
+   ],
+   "termination_objects": [
+    "ladle",
+    "ladle_01",
+    "red_serving_spoon"
+   ],
+   "flags": []
+  },
+  "Stack3RubiksCubeTask": {
+   "file": "rubiks_cube_stacking_task.py",
+   "sha256": "7c4e011d75015d1df1d0dd3da7ed2dc94736b31f88bd2e737aa7dfda9108f865",
+   "targets": [
+    "rubiks_cube",
+    "rubiks_cube_1",
+    "rubiks_cube_2"
+   ],
+   "non_targets": {},
+   "conditions": [
+    "stacked(target=['rubiks_cube', 'rubiks_cube_1'])",
+    "stacked(target=['rubiks_cube', 'rubiks_cube_2'])",
+    "stacked(target=['rubiks_cube_1', 'rubiks_cube_2'])",
+    "stacked(target=['rubiks_cube', 'rubiks_cube_1', 'rubiks_cube_2'])"
+   ],
+   "termination_objects": [
+    "rubiks_cube",
+    "rubiks_cube_1",
+    "rubiks_cube_2"
+   ],
+   "flags": []
+  },
+  "StackWhiteMugsTask": {
+   "file": "stack_white_mugs_task.py",
+   "sha256": "b15cf6cb5925d83b11890f9cb16cfbc16b0f0133b51128f3fae5f86878f8f074",
+   "targets": [
+    "sideways_white_mug",
+    "upright_white_mug"
+   ],
+   "non_targets": {},
+   "conditions": [
+    "object_grabbed(target=['sideways_white_mug'])",
+    "stacked(target=['sideways_white_mug', 'upright_white_mug'])"
+   ],
+   "termination_objects": [
+    "sideways_white_mug",
+    "upright_white_mug"
+   ],
+   "flags": []
+  },
+  "StackYellowOnRedTask": {
+   "file": "stack_yellow_on_red.py",
+   "sha256": "68a73fd9f0a0ccb95e190d45e9b0eea25d9d24e856469b01e671489c56e5f695",
+   "targets": [
+    "red_block",
+    "yellow_block"
+   ],
+   "non_targets": {},
+   "conditions": [
+    "object_grabbed(target=['yellow_block'])",
+    "stacked(target=['red_block', 'yellow_block'])"
+   ],
+   "termination_objects": [
+    "red_block",
+    "yellow_block"
+   ],
+   "flags": []
+  },
+  "TakeMeasuringSpoonOutTask": {
+   "file": "take_measuring_spoon_out.py",
+   "sha256": "c5366831ac38eb47b8725364eae11f3b857aeeb1c5ec805d4d51fc98aa3b8b17",
+   "targets": [
+    "measuring_cup"
+   ],
+   "non_targets": {
+    "container": [
+     "bowl"
+    ]
+   },
+   "conditions": [
+    "object_grabbed(target=['measuring_cup'])",
+    "object_outside_of(target=['measuring_cup'], container=['bowl'])"
+   ],
+   "termination_objects": [
+    "measuring_cup"
+   ],
+   "flags": []
+  },
+  "TakeMugsOffOfShelfTask": {
+   "file": "take_mugs_off_of_shelf.py",
+   "sha256": "216fa88892d6b24387df06236c736937c8fb405df90244405150ac4a520debb2",
+   "targets": [
+    "ceramic_mug",
+    "mug"
+   ],
+   "non_targets": {
+    "support": [
+     "table"
+    ]
+   },
+   "conditions": [
+    "pick_and_place_on_surface(target=['ceramic_mug', 'mug'], support=['table'])"
+   ],
+   "termination_objects": [
+    "ceramic_mug",
+    "mug"
+   ],
+   "flags": []
+  },
+  "TakeSpatulaOffShelfTask": {
+   "file": "take_spatula_off_shelf.py",
+   "sha256": "fe62dc7de036736f858f37e7cec9b1abaa5f3977acee8af8f1c63682a96053f1",
+   "targets": [
+    "spatula_01"
+   ],
+   "non_targets": {
+    "support": [
+     "table"
+    ]
+   },
+   "conditions": [
+    "pick_and_place_on_surface(target=['spatula_01'], support=['table'])"
+   ],
+   "termination_objects": [
+    "spatula_01"
+   ],
+   "flags": []
+  },
+  "ThrowAwayAppleTask": {
+   "file": "throw_away_apple_task.py",
+   "sha256": "11ca905019112a562c233a6c8d97840a6dfb0a67160661b5893922d0263eed73",
+   "targets": [
+    "apple_01"
+   ],
+   "non_targets": {
+    "container": [
+     "plasticpail_a02"
+    ]
+   },
+   "conditions": [
+    "pick_and_place(target=['apple_01'], container=['plasticpail_a02'])"
+   ],
+   "termination_objects": [
+    "apple_01"
+   ],
+   "flags": []
+  },
+  "ThrowAwaySnacksTask": {
+   "file": "throw_away_snacks_task.py",
+   "sha256": "d19eb1964d575ff3bd711fa1f82685435e6515c2e11f5ba58763d5cfb28dbd76",
+   "targets": [
+    "apple_01",
+    "yogurt_cup"
+   ],
+   "non_targets": {
+    "container": [
+     "plasticpail_a02"
+    ]
+   },
+   "conditions": [
+    "pick_and_place(target=['apple_01', 'yogurt_cup'], container=['plasticpail_a02'])"
+   ],
+   "termination_objects": [
+    "apple_01",
+    "yogurt_cup"
+   ],
+   "flags": []
+  },
+  "ToolOrganizationBothTask": {
+   "file": "tool_organization_both_task.py",
+   "sha256": "d124e3a74fd43af17258b67b8a84963764da4ebccf2308aba980fe422e03807a",
+   "targets": [
+    "husky_hammer",
+    "red_hammer"
+   ],
+   "non_targets": {
+    "container": [
+     "right_bin"
+    ]
+   },
+   "conditions": [
+    "pick_and_place(target=['red_hammer', 'husky_hammer'], container=['right_bin'])"
+   ],
+   "termination_objects": [
+    "husky_hammer",
+    "red_hammer"
+   ],
+   "flags": []
+  },
+  "ToolOrganizationTask": {
+   "file": "tool_organization_task.py",
+   "sha256": "a87758d67e781a8f7b1aaeab40939c6ef79605dce7c4e4ade6f104e2f987bce2",
+   "targets": [
+    "husky_hammer",
+    "red_hammer"
+   ],
+   "non_targets": {
+    "container": [
+     "left_bin"
+    ]
+   },
+   "conditions": [
+    "pick_and_place(target=['red_hammer', 'husky_hammer'], container=['left_bin'])"
+   ],
+   "termination_objects": [
+    "husky_hammer",
+    "red_hammer"
+   ],
+   "flags": []
+  },
+  "ToolsPickingAllHammersTask": {
+   "file": "tools_picking_all_hammers.py",
+   "sha256": "6c4799f53d76697a6b809453d023a95b25d52b7aa279575157274007d8df5e65",
+   "targets": [
+    "blue_hammer",
+    "husky_hammer",
+    "red_hammer",
+    "wood_hammer"
+   ],
+   "non_targets": {
+    "support": [
+     "table"
+    ]
+   },
+   "conditions": [
+    "pick_and_place_on_surface(target=['husky_hammer', 'blue_hammer', 'red_hammer', 'wood_hammer'], support=['table'])"
+   ],
+   "termination_objects": [
+    "blue_hammer",
+    "husky_hammer",
+    "red_hammer",
+    "wood_hammer"
+   ],
+   "flags": []
+  },
+  "ToolsPickingDrillTask": {
+   "file": "tools_picking_drill.py",
+   "sha256": "ebe3617aa758405b54f491b7a20a50a18d6d7857c241707e2b69bb194e2cbce2",
+   "targets": [
+    "cordless_drill"
+   ],
+   "non_targets": {
+    "support": [
+     "table"
+    ]
+   },
+   "conditions": [
+    "pick_and_place_on_surface(target=['cordless_drill'], support=['table'])"
+   ],
+   "termination_objects": [
+    "cordless_drill"
+   ],
+   "flags": []
+  },
+  "ToolsPickingHammerTask": {
+   "file": "tools_picking_hammer.py",
+   "sha256": "51eb553be33b270c5571bda515d977a0ecff804d517fee615f0e0a292d27ba86",
+   "targets": [
+    "blue_hammer"
+   ],
+   "non_targets": {
+    "support": [
+     "table"
+    ]
+   },
+   "conditions": [
+    "pick_and_place_on_surface(target=['blue_hammer'], support=['table'])"
+   ],
+   "termination_objects": [
+    "blue_hammer"
+   ],
+   "flags": []
+  },
+  "ToyInBinTask": {
+   "file": "lizard_in_bin_task.py",
+   "sha256": "74381a1d287d2ac23a427bfcd596846f695bd8f0db33c16868523bf0bc39e403",
+   "targets": [
+    "lizard_figurine"
+   ],
+   "non_targets": {
+    "container": [
+     "grey_bin"
+    ]
+   },
+   "conditions": [
+    "pick_and_place(target=['lizard_figurine'], container=['grey_bin'])"
+   ],
+   "termination_objects": [
+    "lizard_figurine"
+   ],
+   "flags": []
+  },
+  "UnstackRubiksCubeTask": {
+   "file": "unstack_rubiks_cube.py",
+   "sha256": "fb9066401231860a765937826354c5651fc65fe33e4f1cc96fe5c757066f09d1",
+   "targets": [
+    "rubiks_cube_middle",
+    "rubiks_cube_top"
+   ],
+   "non_targets": {
+    "support": [
+     "table"
+    ]
+   },
+   "conditions": [
+    "pick_and_place_on_surface(target=['rubiks_cube_middle', 'rubiks_cube_top'], support=['table'])"
+   ],
+   "termination_objects": [
+    "rubiks_cube_bottom",
+    "rubiks_cube_middle",
+    "rubiks_cube_top"
+   ],
+   "flags": [
+    "success termination names ['rubiks_cube_bottom', 'rubiks_cube_middle', 'rubiks_cube_top'], subtasks name ['rubiks_cube_middle', 'rubiks_cube_top'] (targets follow the subtasks)"
+   ],
+   "unsure": false,
+   "review": "rubiks_cube_bottom is the tower's base and stays on the table"
+  },
+  "UtensilsInMugTask": {
+   "file": "utensils_in_mug.py",
+   "sha256": "3aa16d7d687f598d7d8f6b2ace85c57e8cac27392b1207f84f178bc69e137fb5",
+   "targets": [
+    "fork_big",
+    "spoon_big"
+   ],
+   "non_targets": {
+    "container": [
+     "ceramic_mug"
+    ]
+   },
+   "conditions": [
+    "pick_and_place(target=['fork_big', 'spoon_big'], container=['ceramic_mug'])"
+   ],
+   "termination_objects": [
+    "fork_big",
+    "spoon_big"
+   ],
+   "flags": []
+  },
+  "WhiteMugInCenterOfTableTask": {
+   "file": "white_mug_in_center_of_table.py",
+   "sha256": "47f074b87ece76c7874437ac90510bdd6ed37a6ed4b48bd8f14d60403901a06a",
+   "targets": [
+    "mug"
+   ],
+   "non_targets": {
+    "reference": [
+     "table"
+    ]
+   },
+   "conditions": [
+    "object_grabbed(target=['mug'])",
+    "object_on_center(target=['mug'], reference=['table'])",
+    "object_dropped(target=['mug'])"
+   ],
+   "termination_objects": [
+    "mug"
+   ],
+   "flags": []
+  },
+  "WhiteMugsInBinTask": {
+   "file": "white_mugs_in_bin.py",
+   "sha256": "67213dc1bcd5a0a276f35f2d0fadb81db5b6abf6b9b0dd1c3504839e99221294",
+   "targets": [
+    "mug",
+    "mug_01"
+   ],
+   "non_targets": {
+    "container": [
+     "grey_bin"
+    ]
+   },
+   "conditions": [
+    "pick_and_place(target=['mug', 'mug_01'], container=['grey_bin'])"
+   ],
+   "termination_objects": [
+    "mug",
+    "mug_01"
+   ],
+   "flags": []
+  },
+  "WoodSpatulaToBowlTask": {
+   "file": "wood_spatula_to_bowl.py",
+   "sha256": "dc1c0f448958e2cc0576a9d614f797b924ff63caa43ce8c2924de68c13f21e79",
+   "targets": [
+    "wooden_spoons"
+   ],
+   "non_targets": {
+    "container": [
+     "wooden_bowl"
+    ]
+   },
+   "conditions": [
+    "pick_and_place(target=['wooden_spoons'], container=['wooden_bowl'])"
+   ],
+   "termination_objects": [
+    "wooden_spoons"
+   ],
+   "flags": []
+  },
+  "YellowAndWhiteObjectsInBinTask": {
+   "file": "yellow_and_white_objects_in_bin.py",
+   "sha256": "5a96febcfc22ff62a80aadb8291e1195449807a6cedcbb332ab801cd835b9563",
+   "targets": [
+    "banana",
+    "mug"
+   ],
+   "non_targets": {
+    "container": [
+     "grey_bin"
+    ]
+   },
+   "conditions": [
+    "pick_and_place(target=['mug', 'banana'], container=['grey_bin'])"
+   ],
+   "termination_objects": [
+    "banana",
+    "mug"
+   ],
+   "flags": []
+  },
+  "YogurtInBowlTask": {
+   "file": "yogurt_in_bowl.py",
+   "sha256": "569f73b6c2cab20d9e865f3e3416a94aa503f884ed34c92b3a3a5b719bc0ec9c",
+   "targets": [
+    "yogurt_cup"
+   ],
+   "non_targets": {
+    "container": [
+     "bowl"
+    ]
+   },
+   "conditions": [
+    "pick_and_place(target=['yogurt_cup'], container=['bowl'])"
+   ],
+   "termination_objects": [
+    "yogurt_cup"
+   ],
+   "flags": []
+  }
+ }
+}

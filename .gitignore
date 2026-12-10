@@ -1,0 +1,41 @@
+# Secrets & local auth stores (NEVER commit)
+.private/
+.env
+.env.*
+
+# Python & test caches
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+.venv
+.venv/
+venv
+venv/
+
+# Local symlinks, third-party checkouts & model weights
+third_party
+third_party/
+artifacts
+artifacts/
+*.pt
+*.pth
+*.ckpt
+
+# Evaluation runs, diagnostics & large binary recordings
+runs/
+diagnostics/
+*.hdf5
+*.h5
+*.mp4
+*.pkl
+*.log
+
+# Editor / OS artifacts
+.DS_Store
+*.swp
+*.swo
+.vscode/

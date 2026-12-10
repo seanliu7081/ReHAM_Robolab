@@ -1,0 +1,38 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "reham-robolab"
+version = "0.1.0"
+description = "ReHAM execution harness with certifying TRACE trajectory planner for RoboLab-120 (DROID)."
+readme = "README.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.10"
+# Simulator / perception extras (`robolab` via Isaac Sim / Isaac Lab, and Meta `sam3`)
+# are installed separately following the Setup section in README.md.
+dependencies = [
+    "numpy",
+    "scipy",
+    "h5py",
+    "opencv-python",
+    "Pillow",
+    "trimesh",
+    "rtree",
+    "gymnasium",
+    "PyJWT[crypto]",
+    "torch",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["reham_robolab*", "traceplan*"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src", "third_party/RoboLab"]
+testpaths = ["tests"]
