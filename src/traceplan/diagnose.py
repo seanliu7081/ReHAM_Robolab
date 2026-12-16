@@ -66,9 +66,12 @@ def quote_entry(term, row):
     return out
 
 
-def nearest_entity(snap, x):
+def nearest_entity(snap, x, exclude=()):
+    """(id, distance) of the entity nearest to x; exclude: ids skipped (v9 F8: the held entity, PE-14)."""
     best = (None, np.inf)
     for e in snap.entities.values():
+        if e.id in exclude:
+            continue
         d = float(np.linalg.norm(e.points - x, axis=1).min())
         if d < best[1]:
             best = (e.id, d)
@@ -91,16 +94,17 @@ def conflict(obj, spline, theta, rows, gen, cfg, n_dense):
     return quotes
 
 
-def look_rule(rows, snap, margins):
+def look_rule(rows, snap, margins, exclude=()):
     """Only safety clearance is violated, each by no more than the perception part of the margin, next to a labelled
-    entity whose position is uncertain by more than 5 mm: a closer look can open the passage."""
+    entity whose position is uncertain by more than 5 mm: a closer look can open the passage. exclude: entity ids that
+    can never be the blocker (v9 F8 PE-14: the held entity, which the clearance field already excludes)."""
     viol = [r for r in rows if r["role"] != "prefer" and r["max_violation"] > 1.0]
     if not viol or any(r["role"] != "safety" or r["prim"] != "clearance" for r in viol):
         return None
     worst = None
     for r in viol:
         deficit = r["r_max"] - r["sigma"]
-        eid, d = nearest_entity(snap, r["at_x"])
+        eid, d = nearest_entity(snap, r["at_x"], exclude)
         if deficit > margins["perception"] or eid is None or d > CFG["near_entity"]:
             return None
         sd = float(np.sqrt(max(np.linalg.eigvalsh(np.asarray(snap.entities[eid].cov, float)).max(), 0.0)))

@@ -1161,7 +1161,1177 @@ def episode_metrics(job):
     out["model"]["request_files"] = len(requests)
     out["trace_archive"] = trace_archive_metrics(ep_dir) if opts.get("trace_archive", True) else None
     out["audit"] = audit_requests(root, requests, horizon) if opts.get("audit", True) else None
+    if opts.get("chassis", True):  # v9 chassis (PLAN 4.3): new keys only; G6a (H) adds collision keys
+        out["chassis"], carried = chassis_episode(ep_dir, scene / f"run_{ep}.hdf5", env_id, events, out["collisions"],
+                                                  task_targets().get(task), row.get("episode_step"))
+        out["collisions"].update(carried)
     return out
+
+
+# =============================================================================================== v9 chassis (Route B)
+# Live-check metrics of the F7 / F8 / F9 chassis switches (analysis/reham_chassis_20261211/design: PLAN.md rev 2
+# sections 4.1-4.3 and DECISIONS.md D6, D13, D18, D19, D22, D25, D35). New functions and new output keys only: every
+# number above is unchanged. Reports and gate inputs only; the thresholds live in live/gates.py.
+# Index rule (PLAN 4.1): the state when rb.steps == s is q9(s) = HDF5 row s - 1 (s = 0: initial_state); the command
+# sent while rb.steps == p is actions row p and its result is q9(p + 1). A pre-step event at step p judges that command.
+CH_BAND_M = 0.004            # F7 band_m (config.SelfCollisionEscapeParams): d12 below 4 mm = check()'s band
+CH_ZONE_M = 0.0055           # F7 zone_m: 5.5 mm
+CH_EPS_M = 1e-4              # F7 eps_m: "no worse than the plain coast" tolerance
+CH_D12_CAP_M = 0.06          # DroidSelfCollisionCheck.distance's cap (F7's D12_CAP)
+CH_FINE_CAP_M = 0.03         # fine_distance's cap; PLAN 1.1 calibrated sampler (slack 4.5 mm, 3 mm spacing, defaults)
+CH_FINE_TOUCH_M = 1e-4       # G3c: contact steps whose start state has fine < 0.1 mm
+CH_FINE_LOW_M = 3e-4         # D35: contact steps whose fine distance ends below 0.3 mm while decreasing
+CH_FINE_WORSEN_M = 8e-4      # G3b report: a run starting inside the zone whose fine falls > 0.8 mm below its start
+CH_PIN_MARGIN_RAD = 0.010    # G4a: a pinned start has a joint with m0 = min(margin(T.q[0]), margin(q_init)) < 10 mrad
+CH_GRACE_CHECKS = 5          # F9 grace_steps + 1: stopped within 5 checks <=> stop step - first_step <= 4
+CH_BRAKE_STEPS = 3           # run_timed brakes 3 steps after a stop that logs info.stop_q (PLAN 4.1)
+CH_WRIST_JOINTS = (5, 6, 7)  # G4b wrist joints (1-based)
+CH_WRIST_GAP_STEPS = 30      # G4b: per joint, stops more than 30 steps apart start a new incident
+CH_WRIST_DEADLOCK = 3        # G4b: an incident of >= 3 stops is a deadlock (gate: J5 + J6 == 0, D13)
+CH_INTERNAL_WRIST_RAD = 0.030  # G4b supplement (review R8): an internal run's joint_limit end counts for every wrist
+#                                joint within 30 mrad of its limit at q9(last) (v8 acts below 10 mrad; a preview stop
+#                                judges the predicted step, so its current margin can be larger: a superset)
+CH_LOAD_INWARD_RAD = 0.002   # G4b load evidence: the last command stood >= 2 mrad inward of the joint ...
+CH_LOAD_GAIN_RAD = 1e-4      # ... and that step raised the joint's margin by <= 0.1 mrad (F9_DESIGN 1.4)
+CH_ZONE_SITE_M = 0.05        # G5a: grip site of FK(stop_q) within levels.ZONE of the path's first or last point
+CH_CARRY_POS_M = 0.010       # G6a (H) hdf5_carried: object position in the EE frame within 10 mm of row a - 1 ...
+CH_CARRY_ROT_RAD = 0.15      # ... its rotation relative to the EE within 0.15 rad ...
+CH_CARRY_FINGER_RAD = 0.02   # ... finger_joint >= 0.02 rad on every row ...
+CH_CARRY_EE_SHARE = 0.80     # ... and the EE moved >= 80 % of the object's displacement (net, rows a - 1 -> s - 1)
+CH_CARRY_GHO_STEPS = 40      # H+ (gated with L, D38): a non-grasp GHO of a target whose next motion is within 40 steps
+CH_TRACE_MODES = {"straight": "straight", "trace": "trace", "v0": "trace"}  # G5b: trace = trace + v0
+# G4b named risk clusters (PLAN 4.2; D13: reported, never used to narrow the gate)
+CH_RISK_CLUSTERS = (("WhiteMugsInBinTask", 6, 188, 223, "old full: J6, refused by F9's strict payload gate (D8)"),
+                    ("WhiteMugsInBinTask", 5, 635, 666, "T1: J5, transit-only, outside F9's reach"))
+F7_STEP_EVENTS = ("v9_f7_allowed", "v9_f7_scaled", "v9_f7_brake_scaled", "v9_f7_segment_start", "v9_f7_stopped",
+                  "v9_f7_relieved")
+F7_PRE_STEP = ("v9_f7_brake_scaled", "v9_f7_scaled", "v9_f7_allowed", "v9_f7_segment_start")  # by priority
+_SELF_CHECK = None
+
+
+def self_check():
+    """DroidSelfCollisionCheck on robot_model() (the repo's src, read-only), one per process."""
+    global _SELF_CHECK
+    if _SELF_CHECK is None:
+        from reham_robolab.droid_model import DroidSelfCollisionCheck
+        _SELF_CHECK = DroidSelfCollisionCheck(robot_model())
+    return _SELF_CHECK
+
+
+def _rd(x, nd=6):
+    return None if x is None else round(float(x), nd)
+
+
+def _keyed(e, row):
+    return dict(row, task=e["task"], seed=e["seed"], episode=e["episode"])
+
+
+def chassis_flags(events):
+    """{'F7', 'F8', 'F9'} -> on in this episode: harness_version's v9_flags, or any v9_f7_* / v9_f8_* / v9_f9_* event."""
+    flags = set()
+    for e in events:
+        if e["event"] == "harness_version":
+            flags.update(e.get("v9_flags") or [])
+    names = {e["event"] for e in events}
+    return {k: k in flags or any(n.startswith(f"v9_{k.lower()}_") for n in names) for k in ("F7", "F8", "F9")}
+
+
+def hdf5_q9(joints, init=None):
+    """PLAN 4.1 robot states: row s of the result is q9(s) = [q7, f, -f] (rb.q()), f = f_eff_from_theta(clip(
+    finger_joint, 0, theta_max)), from HDF5 joint_position row s - 1; row 0 is the initial state (init =
+    initial_state/articulation/robot/joint_position[0]; None: HDF5 row 0 stands in)."""
+    rm = robot_model()
+    J = np.asarray(joints, float)
+    first = J[0] if init is None else np.asarray(init, float).reshape(-1)
+    A = np.vstack([first[:8][None], J[:, :8]])
+    f = np.asarray(rm.f_eff_from_theta(np.clip(A[:, 7], 0.0, rm.theta_max)), float).reshape(-1)
+    return np.c_[A[:, :7], f, -f]
+
+
+def joint_margins(q7, limits):
+    """Per joint min(q - lo, hi - q) (rad) of the 7 arm joints."""
+    lim = np.asarray(limits, float)[:7]
+    q = np.asarray(q7, float)[..., :7]
+    return np.minimum(q - lim[:, 0], lim[:, 1] - q)
+
+
+def exec_stop_step(e):
+    """PLAN 4.1 stop step of an exec_timed: last_step - 3 when info.stop_q is logged (guard_stop, tube_exit, contact:
+    run_timed brakes 3 steps), else last_step (done, dropped, and the unreturned grip_lost / gap_rise / episode_end)."""
+    info = e.get("info") or {}
+    last = int(e["last_step"])
+    return last - CH_BRAKE_STEPS if info.get("stop_q") is not None else last
+
+
+def _binding_joint(info, limits, f9_on):
+    """The binding joint (1-based) of a joint_limit guard stop: info.joint with F9 on, else argmin margin(stop_q)."""
+    if f9_on and info.get("joint") is not None:
+        return int(info["joint"])
+    q = info.get("stop_q")
+    if q is None:
+        return None
+    return int(np.argmin(joint_margins(np.asarray(q, float)[:7], limits))) + 1
+
+
+def chassis_contact_runs(events, f7_on=False):
+    """Contact runs (PLAN 4.1), each {first, last, skill, source, reason, f7}: executed steps first .. last (S0 .. S1),
+    i.e. commands sent while rb.steps = first - 1 .. last - 1 from the start state q9(first - 1); first > last when the
+    run took no action. F7 off (the controls): every v3_segment_end whose executed candidate (result.candidate) has
+    profile contact or skill wait / set_gripper. F7 on: every v9_f7_segment (internal runs included, R7) with the F7
+    per-step events logged since the previous one (f7), plus any v3 contact segment no v9_f7_segment covers
+    (source v3_unlogged, no F7 events)."""
+    v3 = []
+    for e in events:
+        if e["event"] != "v3_segment_end":
+            continue
+        cand, n = chosen_candidate(e), _actions(e)
+        if cand.get("profile") == "contact" or cand.get("skill") in NON_MOVING_SKILLS:
+            s = int(e["step"])
+            v3.append({"first": s - n + 1, "last": s, "skill": cand.get("skill"), "source": "v3_segment_end",
+                       "reason": (e.get("result") or {}).get("reason"), "f7": []})
+    if not f7_on:
+        return v3
+    runs, buf = [], []
+    for e in events:
+        if e["event"] in F7_STEP_EVENTS:
+            buf.append(e)
+        elif e["event"] == "v9_f7_segment":
+            runs.append({"first": int(e["seg_first_step"]), "last": int(e["seg_last_step"]), "skill": e.get("skill"),
+                         "source": "v9_f7_segment", "reason": e.get("reason"), "f7": buf})
+            buf = []
+    logged = {(r["first"], r["last"]) for r in runs}
+    runs += [dict(r, source="v3_unlogged") for r in v3 if r["last"] >= r["first"] and (r["first"], r["last"]) not in logged]
+    return sorted(runs, key=lambda r: (r["first"], r["last"]))
+
+
+def f7_step_class(evs):
+    """(class, kind) of one executed contact command from F7's pre-step events at its step (PLAN 4.2 G3b). class:
+      preview_miss  allowed or scaled on F7's own prediction: v9_f7_scaled, a brake-scaled step sent hand-scaled,
+                    'clear' (not logged), in_zone_ok by D27.3's entry clause (d_pred >= entry - noise), any other kind;
+      coast         a coast verdict;
+      momentum      not worse than the plain coast: momentum, momentum_band, better_than_coast, in_zone_ok by D27.3's
+                    coast clause (logged d_pred >= d_zero - eps_m).
+    A v9_f7_brake_scaled step (D32) is classed by the sent step's verdict (kind, d_alpha against d_plain)."""
+    x = name = None
+    for name in F7_PRE_STEP:
+        hits = [e for e in evs if e["event"] == name
+                and not (name == "v9_f7_allowed" and e.get("kind") == "measured_in_band")
+                and not (name == "v9_f7_segment_start" and e.get("decision") != "allowed")]
+        if hits:
+            x = hits[-1]
+            break
+    if x is None:
+        return "preview_miss", "unlogged"
+    if name == "v9_f7_scaled":
+        return "preview_miss", "scaled"
+    if name == "v9_f7_segment_start":
+        return "preview_miss", f"segment_start:{x.get('verdict')}"
+    kind, tag = x.get("kind"), ""
+    d_pred, d_zero = x.get("d_pred"), x.get("d_zero")
+    if name == "v9_f7_brake_scaled":
+        if x.get("hand_scale") is not None or kind == "scaled":
+            return "preview_miss", "brake_scaled:scaled"
+        d_pred, d_zero, tag = x.get("d_alpha"), x.get("d_plain"), "brake_scaled:"
+    if kind == "coast":
+        return "coast", tag + "coast"
+    if kind in ("momentum", "momentum_band", "better_than_coast"):
+        return "momentum", tag + kind
+    if kind == "in_zone_ok":
+        if d_pred is not None and d_zero is not None and float(d_pred) >= float(d_zero) - CH_EPS_M:
+            return "momentum", tag + "in_zone_ok:coast_clause"
+        return "preview_miss", tag + "in_zone_ok:entry_clause"
+    return "preview_miss", tag + str(kind)
+
+
+def self_collision_metrics(events, d12, fine, runs=None, f7_on=None, episode_step=None):
+    """PLAN 4.2 G3a / G3b / G3c and DECISIONS D35 on one episode. d12[s] = DroidSelfCollisionCheck.distance(q9(s)).d
+    (cap 6 cm); fine = fine_distance(q9(s)).d (calibrated sampler, cap 3 cm), a callable of s or an array; runs =
+    chassis_contact_runs(events, f7_on).
+    G3a: a chain member is a 0-action v3_segment_end with reason robot_self_collision, or with a 0-action
+    v9_f7_stopped or a v9_f7_escalated at its step since the previous v3_segment_end; a chain = the members at one step
+    with no action executed between them (0-action ends of other reasons, e.g. a no_path transit, do not break it: the
+    robot did not move); a deadlock = a chain of >= 2 with a blind member (no v9_f7_stopped since the previous
+    v3_segment_end) or
+    no later event past its step (or the episode's last step). Band starts: a v3_segment_start with d12 < 4 mm, steps
+    and model calls (v3_request) until d12 >= 5.5 mm.
+    G3b: a drop = a contact run starting at d12 >= 5.5 mm with a row below 4 mm; its entries (q9(p) >= 4 mm, q9(p + 1)
+    < 4 mm) are classed by f7_step_class (no_f7 with F7 off); a drop is a preview-miss drop when any entry is one.
+    Reports: transit executions with a row below 4 mm, v9_f7_transit.measured_end_d < 4 mm, in-zone worsening, the
+    entered_band stops. G3c: fine at every contact step's start state; per episode the minimum, and the steps below
+    0.1 mm that F7 allowed with a kind other than coast. D35: contact steps whose fine ends below 0.3 mm while
+    decreasing, with F7's kind (the literal reading). D40 entry reading (new keys fine_entry_low_*): in a contact run
+    whose entry state q9(first - 1) is inside F7's zone (d12 < 5.5 mm; outside it the 3 cm fine cap makes 'entry'
+    meaningless), the steps whose fine ends more than 0.3 mm below the entry fine while decreasing."""
+    if f7_on is None:
+        f7_on = chassis_flags(events)["F7"]
+    if runs is None:
+        runs = chassis_contact_runs(events, f7_on)
+    entry_rows = []
+    d12 = np.asarray(d12, float)
+    fine_at = fine if callable(fine) else (lambda s, _a=np.asarray(fine, float): float(_a[s]))
+    n_states = len(d12)
+
+    def inside(s):
+        return 0 <= s < n_states
+
+    # ---- G3a
+    ep_last = max([int(e.get("step") or 0) for e in events] + [int(episode_step or 0)])
+    refusals, chains, escalations, pending, since, cur = [], [], [], [], [], None
+    for i, e in enumerate(events):
+        name = e["event"]
+        if name in ("v9_f7_stopped", "v9_f7_escalated"):
+            since.append(e)
+            if name == "v9_f7_escalated":
+                pending.append({"step": int(e["step"]), "candidate": e.get("candidate"), "profile": e.get("profile"),
+                                "remaining": e.get("remaining"), "self_stop": e.get("self_stop")})
+            continue
+        if name != "v3_segment_end":
+            continue
+        res, n, s = e.get("result") or {}, _actions(e), int(e["step"])
+        self_ref = res.get("reason") == "robot_self_collision"
+        f7_zero = any(x["event"] == "v9_f7_stopped" and int(x.get("actions") or 0) == 0 and int(x["step"]) == s
+                      for x in since)
+        f7_esc = any(x["event"] == "v9_f7_escalated" and int(x["step"]) == s for x in since)
+        member = n == 0 and (self_ref or f7_zero or f7_esc)
+        blind = member and not any(x["event"] == "v9_f7_stopped" for x in since)
+        for r in pending:
+            r.update(end_step=s, final_reason=res.get("reason"), final_actions=n,
+                     self_escalated_reason=res.get("self_escalated_reason"))
+        escalations += pending
+        pending, since = [], []
+        if n == 0 and self_ref:
+            refusals.append({"step": s, "blind": bool(blind), "self_stop": res.get("self_stop")})
+        if n > 0 or (cur is not None and cur["step"] != s):  # the robot moved: the chain ends
+            if cur is not None:
+                chains.append(cur)
+            cur = None
+        if member and cur is not None:  # same step, nothing executed since: 0-action non-members do not break it
+            cur.update(members=cur["members"] + 1, blind=cur["blind"] or blind, last_index=i)
+        elif member:
+            cur = {"step": s, "members": 1, "blind": bool(blind), "last_index": i}
+    if cur is not None:
+        chains.append(cur)
+    escalations += pending
+    chain_rows = []
+    for c in chains:
+        if c["members"] < 2:
+            continue
+        later = max([int(x.get("step") or 0) for x in events[c["last_index"] + 1:]] + [c["step"]])
+        never = later <= c["step"] or c["step"] >= ep_last
+        chain_rows.append({"step": c["step"], "members": c["members"], "blind": c["blind"],
+                           "never_moves_again": bool(never), "deadlock": bool(c["blind"] or never)})
+    band_starts, calls, open_until = [], [(i, int(e.get("step") or 0)) for i, e in enumerate(events)
+                                          if e["event"] == "v3_request"], -1
+    for i, e in enumerate(events):
+        if e["event"] != "v3_segment_start":
+            continue
+        s = int(e["step"])
+        if s <= open_until or not inside(s) or d12[s] >= CH_BAND_M:
+            continue
+        above = np.flatnonzero(d12[s:] >= CH_ZONE_M)
+        t = s + int(above[0]) if len(above) else None
+        band_starts.append({"step": s, "d12_m": _rd(d12[s]), "escape_step": t, "steps": None if t is None else t - s,
+                            "calls": sum(1 for j, cs in calls if j > i and (t is None or cs < t)),
+                            "escaped": t is not None})
+        open_until = t if t is not None else 1 << 60
+
+    # ---- G3b, G3c, D35 over the contact runs
+    drops, worsening, touch_rows, low_rows = [], [], [], []
+    contact_steps = touch = 0
+    touch_non_coast = 0 if f7_on else None
+    fine_min = fine_min_step = None
+    for r in runs:
+        first, last = r["first"], r["last"]
+        if last < first or not inside(first - 1) or not inside(last):
+            continue
+        pre = defaultdict(list)
+        for x in r["f7"]:
+            pre[int(x["step"])].append(x)
+
+        def klass(p, _pre=pre):
+            return f7_step_class(_pre.get(p, [])) if f7_on else ("no_f7", "no_f7")
+        start, steps = first - 1, range(first - 1, last)
+        contact_steps += len(steps)
+        if d12[start] >= CH_ZONE_M and d12[first:last + 1].min() < CH_BAND_M:
+            entries = []
+            for p in steps:
+                if d12[p] >= CH_BAND_M and d12[p + 1] < CH_BAND_M:
+                    c, k = klass(p)
+                    entries.append({"step": p, "class": c, "kind": k, "d12_before_m": _rd(d12[p]),
+                                    "d12_after_m": _rd(d12[p + 1])})
+            cls = ("preview_miss" if any(x["class"] == "preview_miss" for x in entries)
+                   else entries[0]["class"] if entries else "unknown")
+            drops.append({"first": first, "last": last, "skill": r["skill"], "source": r["source"],
+                          "reason": r["reason"], "start_d12_m": _rd(d12[start]),
+                          "min_d12_m": _rd(d12[first:last + 1].min()), "class": cls, "entries": entries})
+        if d12[start] < CH_ZONE_M:
+            f0 = fine_at(start)
+            k = min(range(first, last + 1), key=fine_at)
+            if fine_at(k) < f0 - CH_FINE_WORSEN_M:
+                worsening.append({"first": first, "last": last, "skill": r["skill"], "start_d12_m": _rd(d12[start]),
+                                  "start_fine_m": _rd(f0), "min_fine_m": _rd(fine_at(k)), "min_step": k})
+        for p in steps:
+            f0, f1 = fine_at(p), fine_at(p + 1)
+            if fine_min is None or f0 < fine_min:
+                fine_min, fine_min_step = f0, p
+            if f0 < CH_FINE_TOUCH_M:
+                touch += 1
+                c, k = klass(p)
+                if f7_on and c != "coast":
+                    touch_non_coast += 1
+                touch_rows.append({"step": p, "fine_m": _rd(f0), "class": c, "kind": k, "skill": r["skill"]})
+            if f1 < CH_FINE_LOW_M and f1 < f0:
+                c, k = klass(p)
+                low_rows.append({"step": p, "fine_before_m": _rd(f0), "fine_after_m": _rd(f1), "class": c, "kind": k,
+                                 "skill": r["skill"], "d12_after_m": _rd(d12[p + 1])})
+            if d12[start] < CH_ZONE_M and f1 < fine_at(start) - CH_FINE_LOW_M and f1 < f0:     # D40 entry reading
+                c, k = klass(p)
+                entry_rows.append({"step": p, "first": first, "fine_entry_m": _rd(fine_at(start)),
+                                   "fine_before_m": _rd(f0), "fine_after_m": _rd(f1), "class": c, "kind": k,
+                                   "skill": r["skill"], "d12_entry_m": _rd(d12[start]),
+                                   "d12_after_m": _rd(d12[p + 1])})
+    transit_rows, end_below = [], 0
+    for e in events:
+        if e["event"] != "exec_timed":
+            continue
+        a, b = int(e["first_step"]), int(e["last_step"])
+        if b < a or not inside(a - 1) or not inside(b):
+            continue
+        end_below += bool(d12[b] < CH_BAND_M)
+        seg = d12[a:b + 1]
+        if seg.min() < CH_BAND_M:
+            k = int(np.argmin(seg))
+            transit_rows.append({"request_id": e.get("request_id"), "status": e.get("status"), "first_step": a,
+                                 "last_step": b, "start_d12_m": _rd(d12[a - 1]), "min_d12_m": _rd(seg[k]),
+                                 "min_step": a + k, "end_d12_m": _rd(d12[b])})
+    d_err, d_checked = None, 0
+    for r in runs:
+        for x in r["f7"]:
+            s, d = int(x["step"]), x.get("d_now")
+            if d is not None and inside(s) and d12[s] < CH_FINE_CAP_M and float(d) < CH_FINE_CAP_M:
+                d_checked += 1
+                d_err = max(d_err or 0.0, abs(float(d) - float(d12[s])))
+    drop_classes = Counter(d["class"] for d in drops)
+    return {"f7_on": bool(f7_on),
+            "zero_action_self_refusals": len(refusals), "blind_refusals": sum(r["blind"] for r in refusals),
+            "refusal_rows": refusals, "chains": chain_rows, "deadlock_incidents": sum(c["deadlock"] for c in chain_rows),
+            "escalations": escalations, "band_starts": band_starts,
+            "band_starts_unescaped": sum(not b["escaped"] for b in band_starts),
+            "contact_runs": sum(r["last"] >= r["first"] for r in runs), "contact_steps": contact_steps,
+            "unlogged_runs": sum(r["source"] == "v3_unlogged" for r in runs),
+            "drops": len(drops), "drops_by_class": dict(drop_classes),
+            "preview_miss_drops": drop_classes.get("preview_miss", 0), "drop_rows": drops,
+            "transit_band_rows": transit_rows, "transit_end_below_band_hdf5": end_below,
+            "f7_transit_end_below_band": sum(e["event"] == "v9_f7_transit" and e.get("measured_end_d") is not None
+                                             and float(e["measured_end_d"]) < CH_BAND_M for e in events),
+            "in_zone_worsening": worsening,
+            "entered_band_stops": sum(e["event"] == "v9_f7_stopped" and e.get("kind") == "entered_band"
+                                      for e in events),
+            "fine_min_m": _rd(fine_min), "fine_min_step": fine_min_step, "fine_touch_steps": touch,
+            "fine_touch_allowed_non_coast": touch_non_coast, "fine_touch_rows": touch_rows,
+            "fine_low_decreasing": len(low_rows), "fine_low_rows": low_rows,
+            "logged_d_now_checked": d_checked, "logged_d_now_max_err_m": d_err,
+            "fine_entry_low_decreasing": len(entry_rows), "fine_entry_low_rows": entry_rows}
+
+
+def pinned_start_outcomes(events, q9=None, plans=None, limits=None, f9_on=None):
+    """PLAN 4.2 G4a. A pinned start is an exec_timed with a joint j whose m0 = min(margin(T.q[0]), margin(q_init)) <
+    10 mrad (q_init = q9(first_step - 1); T.q[0] = plans[request_id]['q0'] from trace/req_<id>.pkl); with F9 on,
+    info.pinned_start / info.start_margin_rad are used when logged, and an execution with a v9_f9_start_relief is
+    pinned. (i) k1_pinned_stops: guard_stop, group joint_limit, info.step == 1, binding joint pinned (any start margin:
+    k1_joint_limit_stops). (ii) outcomes: pinned-start executions ending status != done within 5 checks (stop step by
+    exec_stop_step), plus every v9_f9_start_stop with reason grace_expired (once per request). F9's self_clearance start
+    stops are listed, not counted."""
+    if limits is None:
+        limits = robot_model().limits[:7]
+    if f9_on is None:
+        f9_on = chassis_flags(events)["F9"]
+    plans = plans or {}
+    relief_ids = {e.get("request_id") for e in events if e["event"] == "v9_f9_start_relief"}
+    pinned_rows, k1_rows, outcome_rows = [], [], []
+    executions = missing_plan = disagree = 0
+    for e in events:
+        if e["event"] != "exec_timed":
+            continue
+        executions += 1
+        info, rid, first, status = e.get("info") or {}, e.get("request_id"), int(e["first_step"]), e.get("status")
+        stop = exec_stop_step(e)
+        parts = []
+        if q9 is not None and 0 <= first - 1 < len(q9):
+            parts.append(joint_margins(q9[first - 1][:7], limits))
+        q0 = (plans.get(rid) or {}).get("q0")
+        if q0 is not None:
+            parts.append(joint_margins(q0, limits))
+        else:
+            missing_plan += 1
+        m0 = np.minimum.reduce(parts) if parts else None
+        joints = [] if m0 is None else [int(j) + 1 for j in np.flatnonzero(m0 < CH_PIN_MARGIN_RAD)]
+        pinned, source = bool(joints), "hdf5" if q0 is not None else "hdf5_init_only"
+        f9_margin = np.asarray(info["start_margin_rad"], float).reshape(-1) if (
+            f9_on and info.get("start_margin_rad") is not None) else None
+        if f9_on and info.get("pinned_start") is not None:
+            disagree += bool(info["pinned_start"]) != pinned
+            pinned, source = bool(info["pinned_start"]), "f9"
+        elif f9_margin is not None:
+            f9_pinned = bool((f9_margin < CH_PIN_MARGIN_RAD).any())
+            disagree += f9_pinned != pinned
+            pinned, source = f9_pinned, "f9"
+        if rid in relief_ids and not pinned:
+            pinned, source = True, "v9_f9_start_relief"
+        row = {"request_id": rid, "first_step": first, "last_step": int(e["last_step"]), "status": status,
+               "stop_step": stop, "checks": stop - first + 1, "pinned_joints": joints, "source": source,
+               "m0_min_mrad": None if m0 is None else _rd(1e3 * float(m0.min()), 3)}
+        if pinned:
+            pinned_rows.append(row)
+        if status == "guard_stop" and info.get("group") == "joint_limit" and int(info.get("step") or 0) == 1:
+            j = _binding_joint(info, limits, f9_on)
+            if f9_margin is not None and j is not None:
+                bound = bool((f9_margin[j - 1] if len(f9_margin) == 7 else f9_margin.min()) < CH_PIN_MARGIN_RAD)
+            elif f9_on and info.get("pinned_start") is not None:
+                bound = bool(info["pinned_start"])
+            else:
+                bound = j is not None and m0 is not None and bool(m0[j - 1] < CH_PIN_MARGIN_RAD)
+            k1_rows.append(dict(row, joint=j, binding_pinned=bool(bound),
+                                m0_joint_mrad=None if m0 is None or j is None else _rd(1e3 * m0[j - 1], 3)))
+        if pinned and status != "done" and stop - first + 1 <= CH_GRACE_CHECKS:
+            outcome_rows.append(dict(row, outcome_source="exec_timed"))
+    counted = {r["request_id"] for r in outcome_rows}
+    grace_expired, self_clearance = 0, []
+    for e in events:
+        if e["event"] != "v9_f9_start_stop":
+            continue
+        # F9's check counter is `n` (PLAN 1.3, the built guard); `k1` (F9_DESIGN 2.6's name, None with the built code)
+        # stays for the existing outputs
+        brief = {"request_id": e.get("request_id"), "step": e.get("step"), "k1": e.get("k1"), "joint": e.get("joint"),
+                 "reason": e.get("reason"), "n": e.get("n")}
+        if e.get("reason") == "grace_expired":
+            grace_expired += 1
+            if e.get("request_id") is None or e.get("request_id") not in counted:
+                outcome_rows.append(dict(brief, status="grace_expired", outcome_source="v9_f9_start_stop"))
+                counted.add(e.get("request_id"))
+        elif e.get("reason") == "self_clearance":
+            self_clearance.append(brief)
+    return {"executions": executions, "plans_missing": missing_plan, "pinned_starts": len(pinned_rows),
+            "pinned_rows": pinned_rows, "k1_joint_limit_stops": len(k1_rows),
+            "k1_pinned_stops": sum(r["binding_pinned"] for r in k1_rows), "k1_rows": k1_rows,
+            "outcomes": len(outcome_rows), "outcomes_by_status": dict(Counter(r["status"] for r in outcome_rows)),
+            "outcome_rows": outcome_rows, "grace_expired": grace_expired,
+            "f9_self_clearance_start_stops": self_clearance, "f9_field_disagreements": disagree}
+
+
+def _load_evidence(q9, actions, limits, joint, s):
+    """G4b per-stop load evidence (F9_DESIGN 1.4) at stop step s, joint (1-based): the last executed command (actions
+    row s - 1) stood >= 2 mrad inward of the joint's state q9(s) (inward = away from its nearer limit) and that step
+    raised the joint's margin (q9(s - 1) -> q9(s)) by <= 0.1 mrad. None without the rows or the actions."""
+    if q9 is None or actions is None or not 1 <= s < len(q9) or s - 1 >= len(actions):
+        return None
+    j = joint - 1
+    lo, hi = (float(v) for v in np.asarray(limits, float)[j])
+    q_now, q_prev = float(q9[s][j]), float(q9[s - 1][j])
+    sign = 1.0 if q_now - lo < hi - q_now else -1.0
+    applied = sign * (float(actions[s - 1][j]) - q_now)
+    gain = min(q_now - lo, hi - q_now) - min(q_prev - lo, hi - q_prev)
+    return {"applied_inward_mrad": _rd(1e3 * applied, 3), "gain_mrad": _rd(1e3 * gain, 3),
+            "load": bool(applied >= CH_LOAD_INWARD_RAD and gain <= CH_LOAD_GAIN_RAD)}
+
+
+def wrist_pin_metrics(events, q9=None, actions=None, limits=None, f9_on=None):
+    """PLAN 4.2 G4b (F9_DESIGN 1.4, D13). Wrist stops: contact = v3_segment_end reason joint_limit with result.joint in
+    {5, 6, 7} at the event step; transit = exec_timed guard_stop group joint_limit whose binding joint (_binding_joint)
+    is in {5, 6, 7}, at exec_timed's stop step. Per joint the stops are sorted and split at gaps > 30 steps; an incident
+    of >= 3 stops is a deadlock (gate J5 + J6 == 0). Each stop carries its load evidence (_load_evidence); the legacy
+    j5_metrics count rides along.
+    Conservative supplement (step-4 review R8, D13 strict; empty for the controls, which log no v9 events):
+      f9_stop        a v9_f9_stop of a wrist joint (F9 ends the segment through _guard_stop with its own reason) that no
+                     joint_limit v3_segment_end of the same joint at the same step already counts;
+      f9_start_stop  a v9_f9_start_stop of a wrist joint whose request has no counted transit wrist stop;
+      internal       a v9_f7_segment that moved (actions > 0) and ended joint_limit with no joint_limit
+                     v3_segment_end at its last step (execute() returns at once after a moving run, so only an internal
+                     run, P2's retract or _transit's settle wait, ends so): one stop for every wrist joint within
+                     CH_INTERNAL_WRIST_RAD of its limit at q9(last) (v9_f7_segment logs no joint; a superset).
+    0-action unmatched joint_limit segment ends (an alternative that failed in place before another moved) are listed
+    only (joint_limit_ends_0_action); an internal end without q9 is unresolved (gates.py fails G4b on any).
+    j5_j6_deadlocks_plan_literal = the PLAN 4.2 sources only (contact v3_segment_end, transit exec_timed)."""
+    if limits is None:
+        limits = robot_model().limits[:7]
+    if f9_on is None:
+        f9_on = chassis_flags(events)["F9"]
+    stops, jl_steps = [], defaultdict(set)
+    for e in events:
+        if e["event"] == "v3_segment_end" and (e.get("result") or {}).get("reason") == "joint_limit":
+            j = (e.get("result") or {}).get("joint")
+            jl_steps[int(e["step"])].add(j)
+            if j in CH_WRIST_JOINTS:
+                stops.append({"step": int(e["step"]), "joint": int(j), "source": "contact", "actions": _actions(e)})
+        elif e["event"] == "exec_timed" and e.get("status") == "guard_stop":
+            info = e.get("info") or {}
+            if info.get("group") != "joint_limit":
+                continue
+            j = _binding_joint(info, limits, f9_on)
+            if j in CH_WRIST_JOINTS:
+                stops.append({"step": exec_stop_step(e), "joint": int(j), "source": "transit",
+                              "request_id": e.get("request_id")})
+    literal = len(stops)
+    transit_rids = {s["request_id"] for s in stops if s["source"] == "transit"}
+    exec_stop = {e.get("request_id"): exec_stop_step(e) for e in events if e["event"] == "exec_timed"}
+    f9_steps, zero_action, unresolved = set(), [], []
+    for e in events:
+        name = e["event"]
+        j = e.get("joint")
+        if name == "v9_f9_stop" and j in CH_WRIST_JOINTS:
+            f9_steps.add(int(e["step"]))
+            if int(j) not in jl_steps.get(int(e["step"]), set()):
+                stops.append({"step": int(e["step"]), "joint": int(j), "source": "f9_stop",
+                              "reason": e.get("reason")})
+        elif name == "v9_f9_start_stop" and j in CH_WRIST_JOINTS and e.get("request_id") not in transit_rids:
+            rid = e.get("request_id")
+            stops.append({"step": exec_stop.get(rid, int(e["step"])), "joint": int(j), "source": "f9_start_stop",
+                          "request_id": rid, "reason": e.get("reason")})
+            transit_rids.add(rid)
+    for e in events:
+        if e["event"] != "v9_f7_segment" or str(e.get("reason")) != "joint_limit":
+            continue
+        last = int(e["seg_last_step"])
+        if last in jl_steps or last in f9_steps:
+            continue
+        row = {"step": last, "first": int(e["seg_first_step"]), "skill": e.get("skill"), "actions": e.get("actions")}
+        if not int(e.get("actions") or 0):
+            zero_action.append(row)
+            continue
+        if q9 is None or not 0 <= last < len(q9):
+            unresolved.append(row)
+            continue
+        m = joint_margins(q9[last][:7], limits)
+        for j in CH_WRIST_JOINTS:
+            if m[j - 1] < CH_INTERNAL_WRIST_RAD:
+                stops.append({"step": last, "joint": j, "source": "internal", "skill": e.get("skill"),
+                              "margin_mrad": _rd(1e3 * m[j - 1], 3)})
+    for s in stops:
+        s["evidence"] = _load_evidence(q9, actions, limits, s["joint"], s["step"])
+
+    def cluster(stop_list):
+        incidents = []
+        for j in CH_WRIST_JOINTS:
+            cur = []
+            for s in sorted((x for x in stop_list if x["joint"] == j), key=lambda x: x["step"]):
+                if cur and s["step"] - cur[-1]["step"] > CH_WRIST_GAP_STEPS:
+                    incidents.append(cur)
+                    cur = []
+                cur.append(s)
+            if cur:
+                incidents.append(cur)
+        return [{"joint": c[0]["joint"], "first": c[0]["step"], "last": c[-1]["step"], "stops": len(c),
+                 "sources": dict(Counter(x["source"] for x in c)),
+                 "transit_only": all(x["source"] == "transit" for x in c),
+                 "load_evidence": sum(bool(x["evidence"] and x["evidence"]["load"]) for x in c),
+                 "evidence_known": sum(x["evidence"] is not None for x in c),
+                 "deadlock": len(c) >= CH_WRIST_DEADLOCK} for c in incidents]
+    rows = cluster(stops)
+    dead = Counter(str(r["joint"]) for r in rows if r["deadlock"])
+    dead_literal = Counter(str(r["joint"]) for r in cluster(stops[:literal]) if r["deadlock"])
+    return {"stops": len(stops), "stops_by_joint": dict(Counter(str(s["joint"]) for s in stops)),
+            "stops_by_source": dict(Counter(s["source"] for s in stops)), "incidents": rows,
+            "deadlocks_by_joint": {str(j): dead.get(str(j), 0) for j in CH_WRIST_JOINTS},
+            "j5_j6_deadlocks": dead.get("5", 0) + dead.get("6", 0), "j7_deadlocks": dead.get("7", 0),
+            "legacy_j5_deadlocks": j5_metrics(events)["deadlock_incidents"], "stop_rows": stops,
+            # step-4 review R8: the PLAN-literal count beside the conservative one, and the ends listed only
+            "j5_j6_deadlocks_plan_literal": dead_literal.get("5", 0) + dead_literal.get("6", 0),
+            "supplement_stops": len(stops) - literal, "joint_limit_ends_0_action": zero_action,
+            "joint_limit_ends_unresolved": unresolved}
+
+
+def chassis_plans(ep_dir, request_ids):
+    """{request_id: {q0, p0, p1}} of the given requests from trace/req_<id>.pkl: resp.timed.q[0] (7,) (None without
+    q) and the path's first and last grip-site points resp.timed.p[0], p[-1]. Missing pickles are left out."""
+    global _TRACE_IMPORTED
+    folder = Path(ep_dir) / "trace"
+    out = {}
+    if not folder.is_dir():
+        return out
+    if not _TRACE_IMPORTED:
+        import traceplan.contract  # noqa: F401 -- classes needed to unpickle the archive
+        _TRACE_IMPORTED = True
+    for rid in sorted({r for r in request_ids if r is not None}):
+        path = folder / f"req_{rid}.pkl"
+        if not path.is_file():
+            continue
+        with path.open("rb") as fh:
+            _, rs = pickle.load(fh)
+        T = getattr(rs, "timed", None)
+        if T is None or not len(T.p):
+            continue
+        q = getattr(T, "q", None)
+        out[rid] = {"q0": None if q is None or not len(q) else np.asarray(q[0], float)[:7],
+                    "p0": np.asarray(T.p[0], float), "p1": np.asarray(T.p[-1], float)}
+    return out
+
+
+def zone_stop_metrics(events, plans=None, site_fn=None):
+    """PLAN 4.2 G5a (port of design/f8_tools/census.py). A zone stop is an exec_timed with status guard_stop, info.group
+    != joint_limit, a matching guard_defect (same request_id, kind guard_stop; the one at the same step, else the
+    first) with explanation geometry_disagreement, and the grip site of FK(info.stop_q) within 5 cm of the path's first
+    or last point (plans: chassis_plans). PE-12-grace rows (the execution logged v9_f9_start_relief and stopped within 5
+    checks) are left out of zone_stops (kept in zone_stops_with_grace). rate = zone_stops / every exec_timed. Reported:
+    v9_f8_relief / v9_f8_zone_stop counts, zone stops without a v9_f8_zone_stop (F8 on only), F8 releases by the anchor
+    clearance c > 0 / c <= 0 (the c > 0 ones listed for G6b).
+    Conservative count (new keys, step-4 review R4/R8; the G5a gate input): zone_stops plus every other non-joint-limit
+    guard stop (PE-12-grace rows still left out) whose stop site lies in a start/end zone whatever its guard_defect
+    says (none, scene_changed or tracking_left_tube: tracemotion.defect labels a zone stop so whenever the scene version
+    changed or the tracking ratio passed 1 anywhere on the path), or whose zone is unknown (no plan or no stop_q), or
+    whose request logged a v9_f8_zone_stop. Each extra row names why (conservative_extra_rows)."""
+    plans = plans or {}
+    if site_fn is None:
+        rm = robot_model()
+
+        def site_fn(q7):
+            return np.asarray(rm.site_pose(rm.full_q(np.asarray(q7, float)[None]))[1][0], float)
+    defects = defaultdict(list)
+    for e in events:
+        if e["event"] == "guard_defect" and e.get("kind") == "guard_stop":
+            defects[e.get("request_id")].append(e)
+    relief_ids = {e.get("request_id") for e in events if e["event"] == "v9_f9_start_relief"}
+    f8_zone = [e for e in events if e["event"] == "v9_f8_zone_stop"]
+    f8_relief = [e for e in events if e["event"] == "v9_f8_relief"]
+    f8_on = chassis_flags(events)["F8"]
+    f8_ids = {e.get("request_id") for e in f8_zone}
+    rows, executions, guard_stops, unclassified, geometry = [], 0, 0, 0, 0
+    extra, explained, no_defect = [], Counter(), 0
+    for e in events:
+        if e["event"] != "exec_timed":
+            continue
+        executions += 1
+        info = e.get("info") or {}
+        if e.get("status") != "guard_stop" or info.get("group") == "joint_limit":
+            continue
+        guard_stops += 1
+        rid, ds = e.get("request_id"), defects.get(e.get("request_id"), [])
+        match = [x for x in ds if x.get("step") == e.get("step")] or ds
+        explanation = match[0].get("explanation") if match else None
+        geometry += explanation == "geometry_disagreement"
+        explained[str(explanation)] += 1
+        no_defect += not ds
+        plan, q = plans.get(rid), info.get("stop_q")
+        stop = exec_stop_step(e)
+        checks = stop - int(e["first_step"]) + 1
+        d0 = d1 = None
+        if plan is None or q is None:
+            unclassified += 1
+        else:
+            site = site_fn(np.asarray(q, float)[:7])
+            d0, d1 = float(np.linalg.norm(site - plan["p0"])), float(np.linalg.norm(site - plan["p1"]))
+        in_zone = None if d0 is None else bool(d0 < CH_ZONE_SITE_M or d1 < CH_ZONE_SITE_M)
+        row = {"request_id": rid, "first_step": int(e["first_step"]), "stop_step": stop, "checks": checks,
+               "group": info.get("group"), "clearance": info.get("clearance"), "need": info.get("need"),
+               "d_start_m": _rd(d0), "d_end_m": _rd(d1), "near_start": None if d0 is None else bool(d0 < CH_ZONE_SITE_M),
+               "near_end": None if d1 is None else bool(d1 < CH_ZONE_SITE_M),
+               "pe12_grace": bool(rid in relief_ids and checks <= CH_GRACE_CHECKS)}
+        if explanation == "geometry_disagreement" and in_zone:
+            rows.append(row)
+            continue
+        why = ("zone_unknown" if in_zone is None else f"in_zone:{explanation}" if in_zone
+               else "v9_f8_zone_stop" if rid in f8_ids else None)
+        if why is not None:
+            extra.append(dict(row, explanation=explanation, why=why, f8_zone_stop=rid in f8_ids))
+    zone = sum(not r["pe12_grace"] for r in rows)
+    zone_cons = zone + sum(not r["pe12_grace"] for r in extra)
+
+    def c_of(e):
+        return None if e.get("anchor_c") is None else float(e["anchor_c"])
+    return {"exec_timed": executions, "guard_stops": guard_stops, "geometry_disagreement": geometry,
+            "unclassified": unclassified, "zone_stops": zone, "zone_stops_with_grace": len(rows),
+            "grace_rows": len(rows) - zone, "rate": zone / executions if executions else None,
+            "rate_with_grace": len(rows) / executions if executions else None, "rows": rows,
+            "no_guard_defect": no_defect, "explanations": dict(sorted(explained.items())),
+            "zone_stops_conservative": zone_cons, "rate_conservative": zone_cons / executions if executions else None,
+            "conservative_extra_rows": extra,
+            "f8_on": bool(f8_on), "f8_relief": len(f8_relief), "f8_zone_stop": len(f8_zone),
+            "zone_stops_without_f8_event": sum(r["request_id"] not in f8_ids for r in rows) if f8_on else None,
+            "f8_relief_c_pos": sum(c_of(e) is not None and c_of(e) > 0 for e in f8_relief),
+            "f8_relief_c_nonpos": sum(c_of(e) is not None and c_of(e) <= 0 for e in f8_relief),
+            "f8_relief_c_unknown": sum(c_of(e) is None for e in f8_relief),
+            "f8_relief_c_pos_rows": [{"request_id": e.get("request_id"), "step": e.get("step"),
+                                      "at_step": e.get("at_step"), "anchor_c": c_of(e)}
+                                     for e in f8_relief if c_of(e) is not None and c_of(e) > 0]}
+
+
+def trace_refusal_rates(events):
+    """PLAN 4.2 G5b. Tier-1 trace_request / trace_result pairs (joined by id, in log order; a request with tier 2 is
+    left out) per mode m in {straight, trace (= trace + v0)}: U_m = 1 - certified / requests. Reported: raw result
+    counts, unpaired requests, v9_f8_look_rule relabels, v9_f7_trace refusals that ended uncertified and rerouted
+    requests, v9_f8_arm_end_floor gains inside / outside the map (out_of_map_kept)."""
+    pending, by, tier2, unpaired = {}, {}, 0, 0
+    for e in events:
+        if e["event"] == "trace_request":
+            unpaired += e.get("id") in pending
+            pending[e.get("id")] = e
+        elif e["event"] == "trace_result" and e.get("id") in pending:
+            rq = pending.pop(e["id"])
+            if rq.get("tier") not in (None, 1):
+                tier2 += 1
+                continue
+            row = by.setdefault(CH_TRACE_MODES.get(rq.get("mode"), "other"),
+                                {"requests": 0, "certified": 0, "results": Counter()})
+            row["requests"] += 1
+            row["certified"] += e.get("result") == "certified"
+            row["results"][str(e.get("result"))] += 1
+    out = {}
+    for m in ("straight", "trace", "other"):
+        r = by.get(m, {"requests": 0, "certified": 0, "results": Counter()})
+        out[m] = {"requests": r["requests"], "certified": r["certified"],
+                  "U": 1.0 - r["certified"] / r["requests"] if r["requests"] else None, "results": dict(r["results"])}
+    floor = [e for e in events if e["event"] == "v9_f8_arm_end_floor"]
+    f7t = [e for e in events if e["event"] == "v9_f7_trace"]
+    out.update(tier2_excluded=tier2, unpaired=unpaired + len(pending),
+               f8_look_rule=sum(e["event"] == "v9_f8_look_rule" for e in events),
+               f7_trace_refused_uncertified=sum(bool(e.get("refused")) and e.get("result") != "certified" for e in f7t),
+               f7_trace_rerouted=sum(bool(e.get("rerouted")) for e in f7t),
+               f8_arm_end_floor=len(floor), f8_arm_end_floor_outside_map=sum(bool(e.get("out_of_map_kept")) for e in floor),
+               f8_arm_end_floor_inside_map=sum(not e.get("out_of_map_kept") for e in floor))
+    return out
+
+
+def chassis_events(events):
+    """Counts of the chassis switch events (v9_f7_*, v9_f8_*, v9_f9_* and v9_switch_log_error) by name and decision
+    (any name, so new events such as v9_f7_brake_scaled are counted as they come; a missing decision is 'None')."""
+    out = defaultdict(Counter)
+    for e in events:
+        name = e["event"]
+        if name.startswith(("v9_f7_", "v9_f8_", "v9_f9_")) or name == "v9_switch_log_error":
+            out[name][str(e.get("decision"))] += 1
+    return {name: dict(sorted(c.items())) for name, c in sorted(out.items())}
+
+
+def hdf5_carried(obj_pose, ee_position, ee_orientation, finger, a, s):
+    """PLAN 4.2 G6a (H): is object o carried by the hand over its replayed motion window [a, s] (official steps; HDF5
+    rows a - 1 .. s - 1)? True iff over those rows o's root position in the EE frame (ee_pose position + wxyz) stays
+    within 10 mm of its row a - 1 value and its rotation relative to the EE within 0.15 rad, finger_joint >= 0.02 rad on
+    every row, and the EE moved >= 80 % of o's displacement (net, row a - 1 -> row s - 1). obj_pose = the object's
+    root_pose rows (x, y, z, qw, qx, qy, qz). Returns the verdict, the first failed test and the measured values."""
+    r0, r1 = int(a) - 1, int(s) - 1
+    n = min(len(obj_pose), len(ee_position), len(ee_orientation), len(finger))
+    if r0 < 0 or r1 >= n or r1 < r0:
+        return {"carried": False, "reason": "rows_out_of_range"}
+    pose = np.asarray(obj_pose, float)[r0:r1 + 1]
+    pe, po = np.asarray(ee_position, float)[r0:r1 + 1], pose[:, :3]
+    Re, Ro = quat_wxyz_to_mats(np.asarray(ee_orientation, float)[r0:r1 + 1]), quat_wxyz_to_mats(pose[:, 3:7])
+    rel_p = np.einsum("kji,kj->ki", Re, po - pe)                # R_ee^T (p_obj - p_ee)
+    rel_R = np.einsum("kji,kjl->kil", Re, Ro)                   # R_ee^T R_obj
+    dR = np.einsum("ji,kjl->kil", rel_R[0], rel_R)              # change of the relative rotation since row a - 1
+    pos_dev = float(np.linalg.norm(rel_p - rel_p[0], axis=1).max())
+    rot_dev = float((2.0 * np.arcsin(np.clip(np.linalg.norm(dR - np.eye(3), axis=(1, 2)) / (2.0 * sqrt(2.0)), 0.0,
+                                             1.0))).max())
+    finger_min = float(np.min(np.asarray(finger, float)[r0:r1 + 1]))
+    ee_disp, obj_disp = float(np.linalg.norm(pe[-1] - pe[0])), float(np.linalg.norm(po[-1] - po[0]))
+    tests = (("position", pos_dev <= CH_CARRY_POS_M), ("rotation", rot_dev <= CH_CARRY_ROT_RAD),
+             ("finger", finger_min >= CH_CARRY_FINGER_RAD), ("ee_share", ee_disp >= CH_CARRY_EE_SHARE * obj_disp))
+    failed = next((name for name, ok in tests if not ok), None)
+    return {"carried": failed is None, "reason": failed or "carried", "pos_dev_max_m": _rd(pos_dev),
+            "rot_dev_max_rad": _rd(rot_dev), "finger_min_rad": _rd(finger_min), "ee_disp_m": _rd(ee_disp),
+            "obj_disp_m": _rd(obj_disp)}
+
+
+def carried_collisions(collisions, objects, ee_position, ee_orientation, finger, targets=None):
+    """G6a (H) keys of one episode beside collision_metrics' (L) keys. Every OBJECT_BUMPED of a task target that
+    own_transport() did not exclude is tested with hdf5_carried over its replayed window [motion_start, step]; carried
+    ones are excluded: own_transport_or_carried_filtered = own_transport_filtered - carried_excluded (a target bump the
+    replay did not match, or without HDF5 root state, stays counted: carried_unevaluated). Report-only (H+, not in the
+    PLAN's definition): a non-grasp GRIPPER_HIT_OBJECT of a target whose next replayed BUMPED / MOVED motion starts
+    within 40 steps and is hdf5_carried is the contact of a grasp RoboLab's grab check missed (M-1, grip below its
+    0.23562 rad threshold): own_transport_or_carried_grasp_filtered also drops those. objects = {name: {root_pose,
+    root_velocity}} from the HDF5; finger = finger_joint rows."""
+    rows, unevaluated = [], 0
+    for b in collisions.get("bumps") or []:
+        if not b.get("target") or b.get("own_transport"):
+            continue
+        obj = objects.get(b.get("object"))
+        if not b.get("replay_matched") or obj is None:
+            unevaluated += 1
+            rows.append({"step": b["step"], "object": b.get("object"), "motion_start": b.get("motion_start"),
+                         "carried": False, "reason": "unevaluated"})
+            continue
+        rows.append(dict({"step": b["step"], "object": b["object"], "motion_start": b["motion_start"]},
+                         **hdf5_carried(obj["root_pose"], ee_position, ee_orientation, finger, b["motion_start"],
+                                        b["step"])))
+    grasp_rows = []
+    for h in collisions.get("hits") or []:
+        obj = objects.get(h.get("object"))
+        if h.get("grasp") or targets is None or h.get("object") not in targets or obj is None \
+                or obj.get("root_velocity") is None:
+            continue
+        g = int(h["step"])
+        nxt = [m for m in motion_windows(obj["root_pose"], obj["root_velocity"])
+               if m["kind"] in ("BUMPED", "MOVED") and g <= m["start_step"] <= g + CH_CARRY_GHO_STEPS]
+        if nxt:
+            m = nxt[0]
+            grasp_rows.append(dict({"step": g, "object": h["object"], "motion_start": m["start_step"],
+                                    "motion_stop": m["stop_step"], "motion_kind": m["kind"]},
+                                   **hdf5_carried(obj["root_pose"], ee_position, ee_orientation, finger,
+                                                  m["start_step"], m["stop_step"])))
+    excluded = sum(r["carried"] for r in rows)
+    grasp_excluded = sum(r["carried"] for r in grasp_rows)
+    base = collisions.get("own_transport_filtered")
+    h_count = None if base is None else base - excluded
+    return {"carried_excluded": excluded, "own_transport_or_carried_filtered": h_count,
+            "carried_unevaluated": unevaluated, "carried_events": rows, "carried_grasp_excluded": grasp_excluded,
+            "own_transport_or_carried_grasp_filtered": None if h_count is None else h_count - grasp_excluded,
+            "carried_grasp_events": grasp_rows}
+
+
+def chassis_episode(ep_dir, h5_path, env_id, events, collisions, targets=None, episode_step=None):
+    """Every v9 chassis metric of one episode (PLAN 4.3) -> (chassis record, G6a (H) collision keys). The HDF5 gives
+    q9 (initial_state and joint_position), the actions, ee_pose and the root state of the objects in the official
+    collision events; d12 is evaluated on every state (distance_many, exact), fine only where a metric reads it (fine
+    == 3 cm exactly when d12 >= 3 cm, as fine_distance itself returns). A sub-metric that raises is recorded in errors
+    (with its key None) so the legacy keys always come out."""
+    import h5py
+
+    out, extra = {"flags": chassis_flags(events), "errors": []}, {}
+    wanted = {b.get("object") for b in collisions.get("bumps") or []}
+    wanted |= {h.get("object") for h in collisions.get("hits") or [] if not h.get("grasp")}
+    objects = {}
+    try:
+        with h5py.File(h5_path, "r") as fh:
+            demo = fh[f"data/demo_{env_id}"]
+            joints = demo["states/articulation/robot/joint_position"][:].astype(float)
+            key = "initial_state/articulation/robot/joint_position"
+            init = demo[key][0].astype(float) if key in demo else None
+            actions = demo["actions"][:].astype(float) if "actions" in demo else None
+            position, orientation = demo["ee_pose/position"][:].astype(float), demo["ee_pose/orientation"][:].astype(float)
+            group = demo["states/rigid_object"] if "states/rigid_object" in demo else None
+            for name in sorted(n for n in wanted if n):
+                g = None if group is None else group.get(name)
+                if g is not None and "root_pose" in g:
+                    objects[name] = {"root_pose": g["root_pose"][:].astype(float),
+                                     "root_velocity": g["root_velocity"][:].astype(float) if "root_velocity" in g
+                                     else None}
+        q9 = hdf5_q9(joints, init)
+        d12 = self_check().distance_many(q9, CH_D12_CAP_M)[0]
+    except Exception as exc:  # noqa: BLE001 -- reported; the legacy keys stay
+        out["errors"].append(f"hdf5: {type(exc).__name__}: {exc}")
+        return out, extra
+    out.update(init_from_row0=init is None, states=int(len(q9)))
+    cache = {}
+
+    def fine(s):
+        if s not in cache:
+            cache[s] = CH_FINE_CAP_M if d12[s] >= CH_FINE_CAP_M else float(self_check().fine_distance(q9[s]).d)
+        return cache[s]
+    plans = {}
+    try:
+        plans = chassis_plans(ep_dir, [e.get("request_id") for e in events if e["event"] == "exec_timed"])
+    except Exception as exc:  # noqa: BLE001
+        out["errors"].append(f"trace_plans: {type(exc).__name__}: {exc}")
+    limits, flags = robot_model().limits[:7], out["flags"]
+    for key, fn, args in (("self_collision", self_collision_metrics, (events, d12, fine, None, flags["F7"], episode_step)),
+                          ("pinned_starts", pinned_start_outcomes, (events, q9, plans, limits, flags["F9"])),
+                          ("wrist", wrist_pin_metrics, (events, q9, actions, limits, flags["F9"])),
+                          ("zone_stops", zone_stop_metrics, (events, plans)),
+                          ("trace_refusal", trace_refusal_rates, (events,)),
+                          ("events", chassis_events, (events,))):
+        try:
+            out[key] = fn(*args)
+        except Exception as exc:  # noqa: BLE001
+            out[key] = None
+            out["errors"].append(f"{key}: {type(exc).__name__}: {exc}")
+    out.update(trace_plans=len(plans), fine_evaluated=sum(d12[s] < CH_FINE_CAP_M for s in cache))
+    try:
+        extra = carried_collisions(collisions, objects, position, orientation, joints[:, 7], targets)
+    except Exception as exc:  # noqa: BLE001
+        out["errors"].append(f"carried: {type(exc).__name__}: {exc}")
+    return out, extra
+
+
+def carried_totals(episodes):
+    """G6a (H) totals beside own_transport_totals: the H count, its per-episode mean and SDs, and the excluded (and
+    report-only H+) events with their episode keys; None values when an episode lacks the keys (no chassis record)."""
+    vals = [e["collisions"].get("own_transport_or_carried_filtered") for e in episodes]
+    plus = [e["collisions"].get("own_transport_or_carried_grasp_filtered") for e in episodes]
+    missing = sum(v is None for v in vals)
+    mean, pop, sample = mean_sd(vals) if vals and not missing else (None, None, None)
+    p_mean = mean_sd(plus)[0] if plus and not any(v is None for v in plus) else None
+
+    def keyed(field, carried_only=True):
+        return [_keyed(e, r) for e in episodes for r in e["collisions"].get(field) or []
+                if r.get("carried") or not carried_only]
+    return {"carried_excluded": sum(e["collisions"].get("carried_excluded") or 0 for e in episodes),
+            "own_transport_or_carried_filtered": None if missing else sum(vals),
+            "own_transport_or_carried_filtered_mean": mean, "own_transport_or_carried_filtered_sd_pop": pop,
+            "own_transport_or_carried_filtered_sd_sample": sample, "carried_missing_episodes": missing,
+            "carried_unevaluated": sum(e["collisions"].get("carried_unevaluated") or 0 for e in episodes),
+            "carried_events": keyed("carried_events"), "carried_tested": keyed("carried_events", False),
+            "carried_grasp_excluded": sum(e["collisions"].get("carried_grasp_excluded") or 0 for e in episodes),
+            "own_transport_or_carried_grasp_filtered": None if missing else sum(plus),
+            "own_transport_or_carried_grasp_filtered_mean": p_mean,
+            "carried_grasp_events": keyed("carried_grasp_events", False)}
+
+
+def conditional_binomial_one_sided(k_t, n_t, k_c, n_c):
+    """Exact one-sided p of a lower treatment event rate per exposure (G5a, D19): given k_t + k_c events, k_t ~ Bin(k_t
+    + k_c, n_t / (n_t + n_c)) when the rates are equal; p = P(X <= k_t). 1.0 without events or exposure."""
+    K = int(k_t) + int(k_c)
+    if K == 0 or not n_t + n_c:
+        return 1.0
+    pi = Fraction(int(n_t), int(n_t) + int(n_c))
+    return float(sum(comb(K, x) * pi ** x * (1 - pi) ** (K - x) for x in range(int(k_t) + 1)))
+
+
+def chassis_totals(episodes):
+    """Totals of the per-episode chassis records of one arm (None when no episode has one). Lists carry the episode
+    keys. errors lists every sub-metric that raised (a gate script must treat any as a failure)."""
+    eps = [e for e in episodes if e.get("chassis")]
+    if not eps:
+        return None
+
+    def blocks(key):
+        return [(e, e["chassis"].get(key)) for e in eps if e["chassis"].get(key) is not None]
+
+    def total(key, field):
+        vals = [b.get(field) for _, b in blocks(key) if b.get(field) is not None]
+        return sum(vals) if vals else None
+
+    def rows(key, field):
+        return [_keyed(e, r) for e, b in blocks(key) for r in b.get(field) or []]
+
+    def merged(key, field):
+        c = Counter()
+        for _, b in blocks(key):
+            c.update(b.get(field) or {})
+        return dict(sorted(c.items()))
+    sc = blocks("self_collision")
+    fine_rows = [_keyed(e, {"fine_min_m": b["fine_min_m"], "step": b["fine_min_step"]}) for e, b in sc
+                 if b.get("fine_min_m") is not None]
+    chains = rows("self_collision", "chains")
+    d_err = [b["logged_d_now_max_err_m"] for _, b in sc if b.get("logged_d_now_max_err_m") is not None]
+    zs = blocks("zone_stops")
+    z_exec, z_count, z_grace = total("zone_stops", "exec_timed"), total("zone_stops", "zone_stops"), \
+        total("zone_stops", "zone_stops_with_grace")
+    z_cons = total("zone_stops", "zone_stops_conservative")
+    tr = blocks("trace_refusal")
+    modes = {}
+    for m in ("straight", "trace", "other"):
+        req = sum(b[m]["requests"] for _, b in tr)
+        cert = sum(b[m]["certified"] for _, b in tr)
+        res = Counter()
+        for _, b in tr:
+            res.update(b[m]["results"])
+        modes[m] = {"requests": req, "certified": cert, "U": 1.0 - cert / req if req else None,
+                    "results": dict(sorted(res.items()))}
+    wr = blocks("wrist")
+    incidents = rows("wrist", "incidents")
+    risk = []
+    for task, joint, lo, hi, label in CH_RISK_CLUSTERS:
+        same = [r for r in incidents if r["task"] == task and r["joint"] == joint]
+        risk.append({"label": label, "task": task, "joint": joint, "steps": [lo, hi],
+                     "overlapping": [r for r in same if r["first"] <= hi and r["last"] >= lo],
+                     "same_task_joint": same})
+    ev = Counter()
+    for e in eps:
+        for name, by in (e["chassis"].get("events") or {}).items():
+            for d, k in by.items():
+                ev[(name, d)] += k
+    events_by = defaultdict(dict)
+    for (name, d), k in sorted(ev.items()):
+        events_by[name][d] = k
+    return {
+        "episodes": len(eps), "episodes_without_chassis": len(episodes) - len(eps),
+        "errors": [f"{e['task']}/{e['seed']}/{e['episode']}: {x}" for e in eps for x in e["chassis"].get("errors") or []],
+        "flags_on_episodes": {k: sum(bool((e["chassis"].get("flags") or {}).get(k)) for e in eps)
+                              for k in ("F7", "F8", "F9")},
+        "init_from_row0_episodes": sum(bool(e["chassis"].get("init_from_row0")) for e in eps),
+        "self_collision": {
+            "zero_action_self_refusals": total("self_collision", "zero_action_self_refusals"),
+            "blind_refusals": total("self_collision", "blind_refusals"),
+            "refusal_rows": rows("self_collision", "refusal_rows"), "chains": chains,
+            "deadlock_incidents": sum(c["deadlock"] for c in chains),
+            "escalations": rows("self_collision", "escalations"),
+            "band_starts": rows("self_collision", "band_starts"),
+            "band_starts_unescaped": total("self_collision", "band_starts_unescaped"),
+            "contact_runs": total("self_collision", "contact_runs"),
+            "contact_steps": total("self_collision", "contact_steps"),
+            "unlogged_runs": total("self_collision", "unlogged_runs"),
+            "drops": total("self_collision", "drops"), "drops_by_class": merged("self_collision", "drops_by_class"),
+            "preview_miss_drops": total("self_collision", "preview_miss_drops"),
+            "drop_rows": rows("self_collision", "drop_rows"),
+            "transit_band_rows": rows("self_collision", "transit_band_rows"),
+            "transit_end_below_band_hdf5": total("self_collision", "transit_end_below_band_hdf5"),
+            "f7_transit_end_below_band": total("self_collision", "f7_transit_end_below_band"),
+            "in_zone_worsening": rows("self_collision", "in_zone_worsening"),
+            "entered_band_stops": total("self_collision", "entered_band_stops"),
+            "fine_min_m": min((r["fine_min_m"] for r in fine_rows), default=None),
+            "fine_min_by_episode": fine_rows,
+            "fine_touch_steps": total("self_collision", "fine_touch_steps"),
+            "fine_touch_allowed_non_coast": total("self_collision", "fine_touch_allowed_non_coast"),
+            "fine_touch_rows": rows("self_collision", "fine_touch_rows"),
+            "fine_low_decreasing": total("self_collision", "fine_low_decreasing"),
+            "fine_low_rows": rows("self_collision", "fine_low_rows"),
+            "logged_d_now_checked": total("self_collision", "logged_d_now_checked"),
+            "logged_d_now_max_err_m": max(d_err) if d_err else None,
+            "fine_entry_low_decreasing": total("self_collision", "fine_entry_low_decreasing"),   # D40 entry reading
+            "fine_entry_low_rows": rows("self_collision", "fine_entry_low_rows")},
+        "pinned_starts": {
+            **{k: total("pinned_starts", k) for k in ("executions", "plans_missing", "pinned_starts",
+                                                      "k1_joint_limit_stops", "k1_pinned_stops", "outcomes",
+                                                      "grace_expired", "f9_field_disagreements")},
+            "outcomes_by_status": merged("pinned_starts", "outcomes_by_status"),
+            "k1_rows": rows("pinned_starts", "k1_rows"), "outcome_rows": rows("pinned_starts", "outcome_rows"),
+            "f9_self_clearance_start_stops": rows("pinned_starts", "f9_self_clearance_start_stops")},
+        "wrist": {
+            "stops": total("wrist", "stops"), "stops_by_joint": merged("wrist", "stops_by_joint"),
+            "stops_by_source": merged("wrist", "stops_by_source"),
+            "deadlocks_by_joint": merged("wrist", "deadlocks_by_joint"),
+            "j5_j6_deadlocks": total("wrist", "j5_j6_deadlocks"), "j7_deadlocks": total("wrist", "j7_deadlocks"),
+            "legacy_j5_deadlocks": total("wrist", "legacy_j5_deadlocks"),
+            "deadlock_incidents": [r for r in incidents if r["deadlock"]], "incidents": incidents,
+            "risk_clusters": risk, "episodes": len(wr),
+            # step-4 review R8: PLAN-literal count, the supplement's stops and the ends listed only
+            "j5_j6_deadlocks_plan_literal": total("wrist", "j5_j6_deadlocks_plan_literal"),
+            "supplement_stops": total("wrist", "supplement_stops"),
+            "joint_limit_ends_0_action": rows("wrist", "joint_limit_ends_0_action"),
+            "joint_limit_ends_unresolved": rows("wrist", "joint_limit_ends_unresolved")},
+        "zone_stops": {
+            "exec_timed": z_exec, "guard_stops": total("zone_stops", "guard_stops"),
+            "geometry_disagreement": total("zone_stops", "geometry_disagreement"),
+            "unclassified": total("zone_stops", "unclassified"), "zone_stops": z_count,
+            "zone_stops_with_grace": z_grace, "grace_rows": total("zone_stops", "grace_rows"),
+            "rate": z_count / z_exec if z_exec else None, "rate_with_grace": z_grace / z_exec if z_exec else None,
+            "rows": rows("zone_stops", "rows"), "f8_on_episodes": sum(bool(b.get("f8_on")) for _, b in zs),
+            **{k: total("zone_stops", k) for k in ("f8_relief", "f8_zone_stop", "zone_stops_without_f8_event",
+                                                   "f8_relief_c_pos", "f8_relief_c_nonpos", "f8_relief_c_unknown")},
+            "f8_relief_c_pos_rows": rows("zone_stops", "f8_relief_c_pos_rows"),
+            # step-4 review R4/R8: the conservative count (the G5a gate input) and what the strict count leaves out
+            "no_guard_defect": total("zone_stops", "no_guard_defect"),
+            "explanations": merged("zone_stops", "explanations"),
+            "zone_stops_conservative": z_cons, "rate_conservative": z_cons / z_exec if z_exec and z_cons is not None
+            else None, "conservative_extra_rows": rows("zone_stops", "conservative_extra_rows")},
+        "trace_refusal": {**modes, **{k: total("trace_refusal", k) for k in (
+            "tier2_excluded", "unpaired", "f8_look_rule", "f7_trace_refused_uncertified", "f7_trace_rerouted",
+            "f8_arm_end_floor", "f8_arm_end_floor_inside_map", "f8_arm_end_floor_outside_map")}},
+        "events": dict(events_by),
+    }
+
+
+def chassis_compare(control, treatment):
+    """The chassis numbers of a paired comparison side by side (control = T1 or old full; summarize() outputs), with
+    G5a's exact one-sided conditional-binomial p (D19) and the G5b / G6a differences. Numbers only: no verdict."""
+    c, t = control.get("chassis"), treatment.get("chassis")
+    if c is None or t is None:
+        return None
+
+    def pair(get):
+        return {"control": get(c), "treatment": get(t)}
+    zc, zt = c["zone_stops"], t["zone_stops"]
+    g5b = {}
+    for m in ("straight", "trace"):
+        uc, ut = c["trace_refusal"][m]["U"], t["trace_refusal"][m]["U"]
+        g5b[m] = {"control": uc, "treatment": ut, "diff": None if uc is None or ut is None else ut - uc,
+                  "requests": pair(lambda x, m=m: x["trace_refusal"][m]["requests"]),
+                  "certified": pair(lambda x, m=m: x["trace_refusal"][m]["certified"])}
+    cc, ct = control["collisions"], treatment["collisions"]
+    g6a = {}
+    # D38: G6a gates L and H+ and reports H; the key H_plus_report_only keeps its step-4 name (it is the H+ gate input)
+    for name, key in (("L", "own_transport_filtered_mean"), ("H", "own_transport_or_carried_filtered_mean"),
+                      ("H_plus_report_only", "own_transport_or_carried_grasp_filtered_mean")):
+        a, b = cc.get(key), ct.get(key)
+        g6a[name] = {"control": a, "treatment": b, "diff": None if a is None or b is None else b - a}
+    return {
+        "G3a_deadlock_incidents": pair(lambda x: x["self_collision"]["deadlock_incidents"]),
+        "G3a_zero_action_self_refusals": pair(lambda x: x["self_collision"]["zero_action_self_refusals"]),
+        "G3b_preview_miss_drops": pair(lambda x: x["self_collision"]["preview_miss_drops"]),
+        "G3b_drops": pair(lambda x: x["self_collision"]["drops"]),
+        "G3c_fine_min_m": pair(lambda x: x["self_collision"]["fine_min_m"]),
+        "G3c_fine_touch_allowed_non_coast": pair(lambda x: x["self_collision"]["fine_touch_allowed_non_coast"]),
+        "D35_fine_low_decreasing": pair(lambda x: x["self_collision"]["fine_low_decreasing"]),
+        "G4a_k1_pinned_stops": pair(lambda x: x["pinned_starts"]["k1_pinned_stops"]),
+        "G4a_k1_joint_limit_stops": pair(lambda x: x["pinned_starts"]["k1_joint_limit_stops"]),
+        "G4a_outcomes": pair(lambda x: x["pinned_starts"]["outcomes"]),
+        "G4b_j5_j6_deadlocks": pair(lambda x: x["wrist"]["j5_j6_deadlocks"]),
+        "G4b_j7_deadlocks": pair(lambda x: x["wrist"]["j7_deadlocks"]),
+        "G5a": {**{arm: {**{k: z[k] for k in ("zone_stops", "zone_stops_with_grace", "exec_timed", "rate",
+                                               "rate_with_grace")},
+                         **{k: z.get(k) for k in ("zone_stops_conservative", "rate_conservative")}}
+                   for arm, z in (("control", zc), ("treatment", zt))},
+                "rate_ratio": _ratio(zt["rate"], zc["rate"]),
+                "p_one_sided": conditional_binomial_one_sided(zt["zone_stops"] or 0, zt["exec_timed"] or 0,
+                                                              zc["zone_stops"] or 0, zc["exec_timed"] or 0),
+                # step-4 review R4/R8: the gate reads the treatment's conservative count against T1's strict rate
+                "rate_ratio_conservative": _ratio(zt.get("rate_conservative"), zc["rate"]),
+                "p_one_sided_conservative": conditional_binomial_one_sided(
+                    zt.get("zone_stops_conservative") or 0, zt["exec_timed"] or 0, zc["zone_stops"] or 0,
+                    zc["exec_timed"] or 0)},
+        "G5b": g5b, "G6a": g6a,
+        "errors": pair(lambda x: len(x["errors"])),
+        "D40_fine_entry_low_decreasing": pair(lambda x: x["self_collision"].get("fine_entry_low_decreasing")),
+        "G4b_j5_j6_deadlocks_plan_literal": pair(lambda x: x["wrist"].get("j5_j6_deadlocks_plan_literal")),
+    }
+
+
+def chassis_markdown(arms, cmp=None, title="v9 chassis metrics (PLAN 4.2)"):
+    """A short table of the chassis numbers per arm (arms = {name: summarize() output}) and, for a comparison, the G5a
+    p and the G5b / G6a differences. Reports only; the gates are decided in live/gates.py."""
+    names = list(arms)
+    ch = {n: arms[n].get("chassis") for n in names}
+    lines = [f"# {title}", "", "| metric | " + " | ".join(names) + " |", "| --- |" + " --- |" * len(names)]
+
+    def row(label, get):
+        vals = []
+        for n in names:
+            try:
+                vals.append(_f(get(ch[n], arms[n]), 4))
+            except (KeyError, TypeError):
+                vals.append("-")
+        lines.append(f"| {label} | " + " | ".join(vals) + " |")
+    row("episodes (with chassis record)", lambda x, a: x["episodes"])
+    row("sub-metric errors", lambda x, a: len(x["errors"]))
+    row("G3a PE-1 deadlock incidents", lambda x, a: x["self_collision"]["deadlock_incidents"])
+    row("G3a 0-action self refusals", lambda x, a: x["self_collision"]["zero_action_self_refusals"])
+    row("G3b drops (preview miss)", lambda x, a: f"{x['self_collision']['drops']} "
+                                                 f"({x['self_collision']['preview_miss_drops']})")
+    row("G3c min fine at a contact step (mm)", lambda x, a: 1e3 * x["self_collision"]["fine_min_m"])
+    row("G3c steps < 0.1 mm allowed, not coast", lambda x, a: x["self_collision"]["fine_touch_allowed_non_coast"])
+    row("D35 steps ending < 0.3 mm while decreasing", lambda x, a: x["self_collision"]["fine_low_decreasing"])
+    row("D40 entry reading: > 0.3 mm below the in-zone entry fine, decreasing",
+        lambda x, a: x["self_collision"]["fine_entry_low_decreasing"])
+    row("G4a (i) k=1 pinned stops (any margin)", lambda x, a: f"{x['pinned_starts']['k1_pinned_stops']} "
+                                                              f"({x['pinned_starts']['k1_joint_limit_stops']})")
+    row("G4a (ii) pinned-start outcomes", lambda x, a: x["pinned_starts"]["outcomes"])
+    row("G4b J5+J6 deadlocks (J7)", lambda x, a: f"{x['wrist']['j5_j6_deadlocks']} ({x['wrist']['j7_deadlocks']})")
+    row("G4b J5+J6 deadlocks, PLAN-literal sources only", lambda x, a: x["wrist"]["j5_j6_deadlocks_plan_literal"])
+    row("G5a zone stops / exec_timed", lambda x, a: f"{x['zone_stops']['zone_stops']}/{x['zone_stops']['exec_timed']}"
+                                                    f" = {_f(x['zone_stops']['rate'], 4)}")
+    row("G5a conservative zone stops / exec_timed (gate input)",
+        lambda x, a: f"{x['zone_stops']['zone_stops_conservative']}/{x['zone_stops']['exec_timed']}"
+                     f" = {_f(x['zone_stops']['rate_conservative'], 4)}")
+    for m in ("straight", "trace"):
+        row(f"G5b U {m} (certified / requests)",
+            lambda x, a, m=m: f"{_f(x['trace_refusal'][m]['U'], 3)} ({x['trace_refusal'][m]['certified']}/"
+                              f"{x['trace_refusal'][m]['requests']})")
+    row("G6a (L) own-transport-filtered / ep", lambda x, a: a["collisions"].get("own_transport_filtered_mean"))
+    row("G6a (H) + hdf5_carried / ep (reported, D38)",
+        lambda x, a: a["collisions"].get("own_transport_or_carried_filtered_mean"))
+    row("G6a (H+) + grasp exclusion / ep (gated with L, D38)",
+        lambda x, a: a["collisions"].get("own_transport_or_carried_grasp_filtered_mean"))
+    if cmp:
+        g5 = cmp["G5a"]
+        lines += ["", f"G5a: rate ratio treatment / control {_f(g5['rate_ratio'], 3)}, exact one-sided "
+                      f"conditional-binomial p = {_f(g5['p_one_sided'], 4)}.",
+                  "G5b U diff (treatment - control): " + ", ".join(f"{m} {_f(v['diff'], 3)}"
+                                                                   for m, v in cmp["G5b"].items()) + ".",
+                  "G6a mean diff (treatment - control): " + ", ".join(f"{k} {_f(v['diff'], 3)}"
+                                                                      for k, v in cmp["G6a"].items()) + "."]
+    for n in names:
+        x = ch[n]
+        if not x:
+            continue
+        dl = [f"{r['task']} J{r['joint']} {r['first']}-{r['last']} ({r['stops']} stops, "
+              f"{'transit-only' if r['transit_only'] else 'contact+transit' if r['sources'].get('transit') else 'contact'})"
+              for r in x["wrist"]["deadlock_incidents"]]
+        lines += ["", f"{n}: wrist deadlock incidents: " + ("; ".join(dl) if dl else "none") + ".",
+                  f"{n}: PE-1 chains >= 2: " + ("; ".join(f"{r['task']} step {r['step']} x{r['members']}"
+                                                          f"{' deadlock' if r['deadlock'] else ''}"
+                                                          for r in x["self_collision"]["chains"]) or "none") + "."]
+        if x["errors"]:
+            lines.append(f"{n}: ERRORS: " + "; ".join(x["errors"]))
+    return "\n".join(lines) + "\n"
 
 
 # =============================================================================================== summaries
@@ -1216,7 +2386,7 @@ def summarize(episodes):
             "raw": sum(raw), "raw_mean": raw_mean, "raw_sd_pop": raw_pop, "raw_sd_sample": raw_sample,
             "filtered": sum(filt), "filtered_mean": f_mean, "filtered_sd_pop": f_pop, "filtered_sd_sample": f_sample,
             "duplicates_dropped": sum(e["collisions"]["duplicates_dropped"] for e in episodes),
-            **ot},
+            **ot, **carried_totals(episodes)},
         "closes": {
             "closes": len(closes), "premature": sum(r["premature"] for r in closes),
             "premature_rate": sum(r["premature"] for r in closes) / len(closes) if closes else None,
@@ -1294,6 +2464,7 @@ def summarize(episodes):
             "private_key_matches": sum(a["private_key_matches"] for a in audits)},
         "v9_events": dict(sorted(v9_events.items())),
         **round3_totals(episodes),
+        "chassis": chassis_totals(episodes),
     }
 
 
@@ -1434,7 +2605,7 @@ def partial_audit(root, horizons):
     return out
 
 
-def run_metrics(root, workers=16, trace_archive=True, audit=True, tasks=None):
+def run_metrics(root, workers=16, trace_archive=True, audit=True, tasks=None, chassis=True):
     """Metrics of one launch directory: per-episode records plus totals. `tasks` restricts the episodes."""
     root = Path(root).resolve()
     launch = read_json(root / "launch.json")
@@ -1448,7 +2619,7 @@ def run_metrics(root, workers=16, trace_archive=True, audit=True, tasks=None):
         raise ValueError(f"duplicate task/episode rows in {root}")
     expected = {(t, i) for t in launch["tasks"] for i in range(int(launch["num_runs"]))
                 if tasks is None or t in tasks}
-    opts = {"trace_archive": trace_archive, "audit": audit}
+    opts = {"trace_archive": trace_archive, "audit": audit, "chassis": chassis}
     jobs = [(str(root), r, seed, horizons.get(r["env_name"], 0), opts) for r in rows]
     if workers > 1 and len(jobs) > 1:
         with ProcessPoolExecutor(max_workers=min(workers, len(jobs))) as pool:
@@ -1472,12 +2643,12 @@ def run_metrics(root, workers=16, trace_archive=True, audit=True, tasks=None):
 
 
 # =============================================================================================== comparison
-def load_arm(sources, workers, trace_archive=True, audit=True, tasks=None):
+def load_arm(sources, workers, trace_archive=True, audit=True, tasks=None, chassis=True):
     """Episodes of one arm: run directories and/or metrics.json files written by `run`; `tasks` restricts them."""
     episodes, meta = [], []
     for src in sources:
         src = Path(src)
-        data = read_json(src) if src.is_file() else run_metrics(src, workers, trace_archive, audit, tasks)
+        data = read_json(src) if src.is_file() else run_metrics(src, workers, trace_archive, audit, tasks, chassis)
         episodes += [e for e in data["episodes"] if tasks is None or e["task"] in tasks]
         meta.append({"run": data["run"], "launch": data["launch"], "complete": data["complete"],
                      "episode_audit": data.get("episode_audit"), "partial_audit": data.get("partial_audit")})
@@ -1821,7 +2992,8 @@ def compare_arms(control, treatment, control_meta, treatment_meta, pair_by="key"
                        "input_tokens_per_request": _ratio(st["model"]["input_tokens_per_request"],
                                                           sc["model"]["input_tokens_per_request"])},
             "f2_paired": None if f2_paired is None else {k: v for k, v in f2_paired.items() if k != "rows"},
-            "gates": gates(succ, tasks, sc, st, treatment_meta, pairs, f2_paired)}
+            "gates": gates(succ, tasks, sc, st, treatment_meta, pairs, f2_paired),
+            "chassis": chassis_compare(sc, st)}
 
 
 # =============================================================================================== v8 validation
@@ -2165,6 +3337,8 @@ def main(argv=None):
     common.add_argument("--no-trace-archive", action="store_true", help="skip the TRACE archive pickles")
     common.add_argument("--no-audit", action="store_true", help="skip the request audit")
     common.add_argument("--out", type=Path, help="output directory (default: print a summary only)")
+    common.add_argument("--no-chassis", action="store_true",
+                        help="skip the v9 chassis metrics (PLAN 4.3: d12 / fine replay, TRACE plans, hdf5_carried)")
     p_run = sub.add_parser("run", parents=[common], help="metrics of one run directory")
     p_run.add_argument("run", type=Path)
     for name in ("compare", "vs-baseline", "vs-v8"):
@@ -2182,7 +3356,7 @@ def main(argv=None):
     p_val.add_argument("--run", type=Path, default=V8_RUN)
     p_val.add_argument("--metrics", type=Path, help="reuse a metrics.json written by `run` on the v8 directory")
     args = parser.parse_args(argv)
-    kw = {"trace_archive": not args.no_trace_archive, "audit": not args.no_audit}
+    kw = {"trace_archive": not args.no_trace_archive, "audit": not args.no_audit, "chassis": not args.no_chassis}
 
     if args.mode == "run":
         res = run_metrics(args.run, args.workers, **kw)
@@ -2190,6 +3364,8 @@ def main(argv=None):
         if args.out:
             write_json(args.out / "metrics.json", res)
             (args.out / "metrics.md").write_text(md)
+            if res["totals"].get("chassis") is not None:
+                (args.out / "chassis.md").write_text(chassis_markdown({"run": res["totals"]}))
         print(md)
         return 0
     if args.mode in ("compare", "vs-baseline", "vs-v8"):
@@ -2207,6 +3383,9 @@ def main(argv=None):
             (args.out / "compare.md").write_text(md)
             if f2 is not None:
                 write_json(args.out / "f2_paired_rows.json", f2.get("rows") or [])
+            if res.get("chassis") is not None:
+                (args.out / "chassis.md").write_text(chassis_markdown(
+                    {"control": res["control"], "treatment": res["treatment"]}, res["chassis"]))
         print(md)
         return 0
     # validate-v8

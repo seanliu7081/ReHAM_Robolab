@@ -3,11 +3,13 @@
 Flow: lint -> compile (start/end clearances, auto standoffs, fusion) -> program tests -> terminal candidates ->
 straight-line fast path -> seeds and coupled continuation within budget_ms -> certificate (dense exact check, the
 harness's arm check, retiming) -> diagnosis of the best failure (conflict quote, look, no path). Seeded by the
-request and logged per call, so replay is exact at no model cost.
+request and logged per call, so replay is exact at no model cost. A request with meta["pose_search"] takes the
+pose search instead of the end-by-end search (_Plan.pose_search).
 """
 from __future__ import annotations
 
 from .support import support_distance
+import hashlib
 import json
 import pickle
 import time
@@ -29,7 +31,7 @@ from .search import (Cand, contact_companions, continuation, end_test, free_end_
 from .spline import SE3Spline
 
 CFG = {"device": "cuda:0" if torch.cuda.is_available() else "cpu", "n_dense": 128, "z": 1.64, "search": {}}
-FAST_PATH_ENDS = 4          # straight lines certified per request (the kept ends, best first)
+FAST_PATH_ENDS = 4          # straight lines certified per request (the kept ends, best first; poses in pose search)
 
 
 class TraceService:
@@ -80,6 +82,25 @@ def _clean(rows):
 
 def _jsonable_test(d):
     return {k: (np.round(np.asarray(v, float), 4).tolist() if k == "at" else v) for k, v in d.items()}
+
+
+def _violated(rows):
+    return [r for r in rows if r["role"] != "prefer" and r["max_violation"] > 1.0]
+
+
+def pose_key(c):
+    """Ends with the same pose after standoff, approach, entity and window compile the same program, so their
+    search is the same; only the arm check (the posture) tells them apart."""
+    r = lambda a: None if a is None else (np.round(np.asarray(a, float), 5) + 0.0).tobytes()    # noqa: E731
+    return r(c.R), r(c.p), r(c.approach), c.entity, c.window
+
+
+def path_key(src):
+    """Identity of a seed path: its joint path and grip-site path."""
+    h = hashlib.sha1()
+    for a in (src.q_path, src.p_path):
+        h.update(b"none" if a is None else (np.round(np.asarray(a, float), 6) + 0.0).tobytes())
+    return h.hexdigest()
 
 
 class _Plan:
@@ -199,9 +220,9 @@ class _Plan:
         return Objective(c.program, self.snap, self.req.bodies, sp, self.start, c.end(), self.dev,
                          self.cfg["n_eval"], self.req.margins, self.cfg["hard"], self.levels, flags=c.flags), sp
 
-    def certify(self, obj, th, c):
+    def certify(self, obj, th, c, rep=None):
         t = time.perf_counter()
-        out = certify(obj, th, self.req, c, self.arm, self.n_dense)
+        out = certify(obj, th, self.req, c, self.arm, self.n_dense, rep)
         self.stats["certify_ms"] += (time.perf_counter() - t) * 1e3
         arm = out[1].get("arm")
         if not out[0] and arm is not None and not arm.get("ok"):
@@ -267,6 +288,9 @@ class _Plan:
         if not cands:
             self.stats["stage"] = "terminal"
             return self.resp("no_path")
+        opt = req.meta.get("pose_search")
+        if opt and req.mode in ("straight", "trace"):
+            return self.pose_search(cands, opt)
 
         best = None                                   # (cand, obj, spline, theta, rows) of the best failure
         for c in cands[:FAST_PATH_ENDS]:              # fast path: certify the straight line
@@ -333,6 +357,163 @@ class _Plan:
         self.stats["stage"] = "search"
         return self.diagnose(searched or best, search=True)
 
+    # ------------------------------------------------------------------ pose search (meta["pose_search"])
+    def dense(self, obj, th):
+        t = time.perf_counter()
+        rep = obj.dense_report(th, self.n_dense)
+        self.stats["certify_ms"] += (time.perf_counter() - t) * 1e3
+        return rep
+
+    def certify_pose(self, obj, th, group, retry, rep=None):
+        """Certify th with the pose's first end. A path that passes the dense check but fails the arm check is
+        arm-checked again with up to `retry` more postures of its pose (the dense report is the same).
+        -> (ok, cert, cand); a failure returns the first posture's certificate."""
+        rep = self.dense(obj, th) if rep is None else rep
+        first = None
+        for c in group[:1 + retry]:
+            ok, cert = self.certify(obj, th, c, rep)
+            if ok:
+                return True, cert, c
+            first = first or cert
+            if "arm" not in cert:                 # the dense check failed: the same for every posture
+                break
+        return False, first, group[0]
+
+    def pose_search(self, cands, opt):
+        """The search by pose, for a request with meta["pose_search"] = {seeds, posture_retry, start_slack}:
+        1. The ranked ends are grouped by pose (pose_key), in rank order. Each pose gets one straight line and one
+           search; the posture retry (certify_pose) covers its other ends.
+        2. Straight lines go to the first FAST_PATH_ENDS poses, except those whose ends meta["straight_failed"] lists
+           (the straight request on this snapshot failed them). A straight request returns the ends it tried in
+           stats["straight_failed"].
+        3. Every planner seed is certified before any search, each distinct path once per pose. A certified seed
+           is returned at once.
+        4. One search per pose, in rank order, with `seeds` seeds, all on one clock: budget_ms counts from the
+           start of the call. The first pose always starts; a later one starts only if start_slack times the time
+           of the pose before it is left. The clock is also checked inside explore and exploit. A search the clock
+           cut certifies its best path only. A finished search certifies its paths in J order, with the posture
+           retry on the first that passes the dense check; past the deadline no later path gets an arm check.
+        5. The failure report (report_pose): the first searched pose blocked by unseen space only, else the pose
+           with the smallest total violation. stats["poses"] lists every searched pose."""
+        req, snap = self.req, self.snap
+        groups, where = [], {}
+        for c in cands:
+            k = pose_key(c)
+            if k not in where:
+                where[k] = len(groups)
+                groups.append([])
+            groups[where[k]].append(c)
+        retry = int(opt.get("posture_retry", 2))
+        cfg = dict(self.cfg, H=int(opt.get("seeds", self.cfg["H"])))
+        slack = float(opt.get("start_slack", 1.0))
+        self.stats["n_poses"] = len(groups)
+        best = None                                   # the first failure, until a search has run
+        done, tried = {int(i) for i in req.meta.get("straight_failed") or ()}, []
+        for g in groups[:FAST_PATH_ENDS]:
+            if all(c.index in done for c in g):
+                continue
+            obj, sp = self.objective(g[0], self.levels[0]["K"])
+            th = sp.straight_theta()
+            ok, cert, c = self.certify_pose(obj, th, g, retry)
+            self.stats["candidates_tried"] += 1
+            tried += [x.index for x in g]
+            if ok:
+                return self.certified(c, sp, th, cert, "fast_path")
+            best = best or (g[0], obj, sp, th, cert["report"])
+        if req.mode == "straight":
+            self.stats["stage"] = "fast_path"
+            self.stats["straight_failed"] = tried
+            return self.diagnose(best, search=False) if best is not None else self.resp("no_path")
+
+        todo, seen = [], set()                        # each distinct seed path once per pose, in rank order
+        for k, g in enumerate(groups):
+            for c in g:
+                key = None if c.src is None or c.src.p_path is None else (k, path_key(c.src))
+                if key is not None and key not in seen:
+                    seen.add(key)
+                    todo.append(c)
+        for c in todo:
+            if time.perf_counter() >= self.deadline:
+                self.stats["budget_exhausted"] = True
+                break
+            sp_p, th_p = self.provided(c)
+            objp = Objective(c.program, snap, req.bodies, sp_p, self.start, c.end(), self.dev,
+                             self.cfg["n_eval"], req.margins, flags=c.flags)
+            ok, cert = self.certify(objp, th_p, c)
+            if ok:
+                return self.certified(c, sp_p, th_p, cert, "seed")
+            best = best or (c, objp, sp_p, th_p, cert["report"])
+
+        warm = req.meta.get("warm_spline")
+        failures, prev = [], 0.0
+        for k, g in enumerate(groups):
+            now = time.perf_counter()
+            if k and now + slack * prev >= self.deadline:     # it would not finish: do not start it
+                self.stats["budget_exhausted"] = True
+                break
+            self.stats["poses_searched"] = k + 1
+            c = g[0]
+            obj, sp = self.objective(c, self.levels[0]["K"])
+            prov = {path_key(x.src): self.provided(x)[1] for x in g if x.src is not None and x.src.p_path is not None}
+            prov = torch.stack(list(prov.values())) if prov else None
+            if warm is not None and np.linalg.norm(np.asarray(warm["pg"]) - c.p) < 0.01:
+                spw, thw = SE3Spline.from_dict(warm)
+                Rw, pw = spw.sample_np(thw, np.linspace(0.0, 1.0, 64))
+                sp = sp.like(K=self.levels[-1]["K"])
+                seeds, kw = sp.theta_from_path(pw, Rw)[None], {"warm": True}
+            else:
+                seeds, kw = path_seeds(sp, c, snap, req.bodies, self.gen, cfg, self.deadline), {}
+            self.stats["seeds"] += len(seeds) + (0 if prov is None else len(prov))
+            sp2, th, J, info = continuation(obj, sp, seeds, self.gen, cfg, self.deadline, provided=prov, fine=True,
+                                            **kw)
+            self.stats["levels_run"] += info["levels_run"]
+            self.stats["budget_exhausted"] |= info["cut"]
+            self.stats["evals"] += obj.evals
+            self.stats["candidates_tried"] += 1
+            fail, dense_ok = None, False
+            for i in range(1 if info["cut"] else len(th)):
+                rep = self.dense(obj, th[i])
+                passes = not _violated(rep["rows"])
+                if passes and dense_ok and time.perf_counter() >= self.deadline:
+                    break
+                ok, cert, cc = self.certify_pose(obj, th[i], g, 0 if dense_ok or info["cut"] else retry, rep)
+                if ok:
+                    return self.certified(cc, sp2, th[i], cert, "search")
+                dense_ok |= passes
+                fail = fail or (c, obj, sp2, th[i], cert["report"], cert.get("arm"))
+            prev = time.perf_counter() - now
+            failures.append({"group": g, "fail": fail, "levels_run": info["levels_run"], "cut": info["cut"],
+                             "ms": prev * 1e3})
+        self.stats["stage"] = "search"
+        return self.diagnose(self.report_pose(failures), search=True)
+
+    def report_pose(self, failures):
+        """The failure the response reports: the first searched pose whose best path is blocked by unseen space only
+        (every violated term's field includes unknown space; the harness can look there or cross it slowly), else
+        the pose with the smallest total violation (sum of max_violation - 1 over the violated terms; an arm
+        rejection has none). stats["poses"] lists every searched pose; stats["arm"] is the reported pose's arm
+        rejection, when it has one."""
+        def unseen_only(f):
+            c, rows = f["fail"][0], f["fail"][4]
+            unk = {t.id for t in c.program.terms if (t.args.get("field") or {}).get("unknown")}
+            bad = _violated(rows)
+            return bool(bad) and all(r["term"] in unk for r in bad)
+
+        total = lambda f: sum(r["max_violation"] - 1.0 for r in _violated(f["fail"][4]))     # noqa: E731
+        poses = []
+        for f in failures:
+            bad, arm = _violated(f["fail"][4]), f["fail"][5]
+            poses.append({"ends": [c.index for c in f["group"]], "levels_run": f["levels_run"], "cut": f["cut"],
+                          "ms": round(f["ms"], 1), "blocked_by": "terms" if bad else "arm",
+                          "terms": [r["term"] for r in bad][:4], "violation": round(total(f), 3),
+                          "unseen_only": unseen_only(f), "arm": None if arm is None else arm.get("reason")})
+        self.stats["poses"] = poses
+        pick = next((f for f, p in zip(failures, poses) if p["unseen_only"]), None) or min(failures, key=total)
+        arm = pick["fail"][5]
+        if arm is not None and not arm.get("ok"):
+            self.stats["arm"] = {k: v for k, v in arm.items() if k != "ok"} | {"end": pick["fail"][0].index}
+        return pick["fail"][:5]
+
     def diagnose(self, best, search):
         """Conflict and look claims need a finished search: when the budget cut it, the answer is no_path."""
         c, obj, sp, th, rows = best
@@ -342,7 +523,18 @@ class _Plan:
             quotes = conflict(obj, sp, th, rows, self.gen, self.cfg, self.n_dense)
             if quotes:
                 return self.resp("conflict", quote=quotes, report=_clean(rows), end_index=c.index)
-        look = look_rule(rows, self.snap, self.req.margins)
+        # v9 F8 (PE-14): the request meta key look_exclude_held (only from a zone_guard_align harness) keeps the held
+        # entity out of look_rule; stats["look_rule_f8"] records v8's answer when the two differ (audit only)
+        held = self.req.holding if (self.req.meta or {}).get("look_exclude_held") else None
+        if held:
+            look = look_rule(rows, self.snap, self.req.margins, (held,))
+            v8 = look_rule(rows, self.snap, self.req.margins)
+            if (v8 or {}).get("entity") != (look or {}).get("entity"):
+                self.stats["look_rule_f8"] = {"held": held, "v8_entity": (v8 or {}).get("entity"),
+                                              "v8_term": (v8 or {}).get("term"), "entity": (look or {}).get("entity"),
+                                              "result": "not_certifiable" if look else "no_path"}
+        else:
+            look = look_rule(rows, self.snap, self.req.margins)
         if look is not None:
             return self.resp("not_certifiable", look_at=look, report=_clean(rows), end_index=c.index)
         return self.resp("no_path", report=_clean(rows), end_index=c.index)

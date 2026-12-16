@@ -22,7 +22,8 @@ from reham_robolab.droid_model import DroidRobotModel
 from reham_robolab.geometry import quat_wxyz_to_mat
 from reham_robolab.protocol import _PRIVATE_KEYS
 
-P1_SETTLE_KEYS = {"held_heights_above_table_m", "last_release"}   # v9 P1 finish_settle_review additions
+P1_SETTLE_KEYS = {"held_heights_above_table_m", "last_release",   # v9 P1 finish_settle_review additions
+                  "held_object_lowest_z_above_table_m"}           # v9 P2 (finish_review) addition, same event
 CAMERAS = {"external_left": "fixed_world_camera", "external_right": "fixed_world_camera",
            "wrist": "observed_robot_pose_fixed_mount"}
 PRIVATE_KEYS = _PRIVATE_KEYS | {
@@ -157,6 +158,14 @@ def finish_audit(row, events, receipts, limit, errors):
                 errors.append(f"unexpected v9_p1_settle_review event at step {e['step']}")
             p1_extras[e["step"]] = extra
     p1_used = set()
+    # v9 P2 (finish_review): a clear-view retract (one contact move) runs between a tentative finish and its settle
+    # hold. retract_start is logged at the finish step, the end event `steps` later; a start without an end means
+    # the episode ended during the rise.
+    retract_started = {e["step"] for e in events if e["event"] == "v9_p2_retract_start"}
+    retract_steps = {e["step"] - e["steps"]: e["steps"] for e in events
+                     if e["event"] == "v9_p2_clear_view_retract" and "steps" in e}
+    if set(retract_steps) - retract_started:
+        errors.append("v9_p2_clear_view_retract without its start event")
     holds, reviews, terminated, confirm = [], [], [], []
     pending = False
     for event in contracts:
@@ -178,7 +187,10 @@ def finish_audit(row, events, receipts, limit, errors):
             if call != len(receipts) or reason != "finished":
                 errors.append(f"call {call} zero step budget without immediate exit")
             continue
-        end = min(limit, start + SETTLE_STEPS)
+        rise = retract_steps.get(start, 0)
+        cut = start in retract_started and start not in retract_steps
+        settle = start + rise
+        end = min(limit, settle + SETTLE_STEPS)
         if call < len(receipts):
             next_request = receipts[call]
             fb = next_request["feedback"]
@@ -187,21 +199,24 @@ def finish_audit(row, events, receipts, limit, errors):
             if end in p1_extras:
                 p1_used.add(end)
             if (end == limit or len(logs) != 1 or next_request["step"] != end or logs[0]["step"] != end
-                    or expected != fb or fb.get("kind") != "execution_feedback"
-                    or fb.get("reason") != "finish_settle_review" or fb.get("held_steps") != end - start
-                    or fb.get("held_s") != round((end - start) / 15, 3)):
+                    or expected != fb or fb.get("kind") != "execution_feedback" or cut
+                    or fb.get("reason") != "finish_settle_review" or fb.get("held_steps") != end - settle
+                    or fb.get("held_s") != round((end - settle) / 15, 3)
+                    or (fb.get("clear_view_retract") or {}).get("steps", 0) != rise):
                 errors.append(f"call {call} missing or inconsistent settled review at step {end}")
                 continue
-            holds.append((start, end, "settle_before_review"))
+            holds.append((settle, end, "settle_before_review"))
             reviews.append({"finish_call": call, "review_call": call + 1, "start": start, "end": end,
                             "fresh_views_matched": 3})
             pending = True
         elif start < n <= end and n == active and reason == "environment_terminated":
             terminated.append({"finish_call": call, "start": start, "end": n, "success": row["success"],
                                "extra_calls": len(receipts) - call})
-            holds.append((start, n, "settle_until_terminal"))
-        elif reason == "finished" and n == limit == end == active:
-            holds.append((start, n, "settle_until_budget"))
+            if not cut and settle < n:
+                holds.append((settle, n, "settle_until_terminal"))
+        elif reason == "finished" and n == limit == end == active and not cut:
+            if settle < n:
+                holds.append((settle, n, "settle_until_budget"))
         else:
             errors.append(f"call {call} finish at step {start} lacked a review or a terminal settle")
     review_calls = [r["call"] for r in receipts if r["feedback"].get("reason") == "finish_settle_review"]
@@ -302,7 +317,7 @@ def audit_episode(root, row, receipts, limit, drift, expect_model=None, expect_e
                 protocol_repairs=sum(e["event"] == "v3_protocol_repair" for e in events),
                 wall_s=row["wall_s"], exec_s=n/15, reason_s=row["wall_s"]-n/15, videos=frames,
                 hdf5_actions=len(actions), num_samples=n, terminal_steps=terminal["final_step"],
-                client_steps=row["v3_steps"], finish=finish, hold_intervals=intervals, errors=errors)
+                client_steps=row.get("reham_steps", row.get("v3_steps")), finish=finish, hold_intervals=intervals, errors=errors)
 
 
 def main():

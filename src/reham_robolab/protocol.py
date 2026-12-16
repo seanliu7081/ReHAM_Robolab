@@ -237,6 +237,156 @@ when closed and last_release when the latest open did not settle.
 """
 P1_ADDENDUM = FEEDBACK_ADDENDUM
 
+# Appended only when `finish_review` (P2) is enabled: the harness's fixed finish-review mechanism and general physical
+# completion checks (no task hints; the numbers are the harness's own settings, config.P_FINISH_REVIEW, and a physical
+# lift clearance that applies only to lifted or held end states: Stage-1 verification B2).
+def _finish_review_addendum(P):
+    return f"""
+FINISH REVIEW (finish_review; fixed harness settings):
+On a tentative status=finish with the gripper open and empty, when the grip site is below {P.retract_low_m:.2f} m above the table or
+the grip site or a fingertip is within {P.retract_near_m:.2f} m of observed surfaces, the hand first rises straight up, orientation
+kept, by up to {P.retract_m:.2f} m as one contact move (its guards may stop it earlier; it is skipped when the latest open did not
+settle, the fingers are not fully open, observed surface lies between the open pads or few steps remain), then holds
+for settling; clear_view_retract reports rise_m, steps and result, or skipped. The review views are taken after the
+rise.
+With the gripper closed on an object (an attached payload, a certified thin hold, or fingers stopped above their closed
+stop), held_object_lowest_z_above_table_m is the lowest measured point of the held object above the table: its payload
+model at the current pose and the RGB-D surface connected to the pads. The underside of a hanging object is mostly
+hidden from the cameras, so the true lowest point can be lower.
+Lift clearance applies when the task's end state has an object lifted or held up (picked up, lifted, held): raise it
+until its whole lowest point is clearly above the support it left (>= {P.lift_clear_m:.2f} m above that support, which is not the
+table for an object taken from a shelf or another raised support); a grip-site height alone does not show it. A lift
+that only carries an object to another place needs only the clearance of its route. Start lifting a new grasp with a
+contact move, and lift faster or higher only after the result shows the object rising with the fingers.
+Confirm finish only when every checklist item holds in the current views: inventory (no object the task names or
+matches remains outside its goal, or, when the task gives a number, that many are in it; count one seen earlier
+that no view shows now), full seating (each placed object
+rests fully in or on its goal support, not on a rim or wall, not overhanging a plate or edge, not stacked on an
+unrelated object), clearance and release (an object the task leaves lifted or held has its whole lowest point
+>= {P.lift_clear_m:.2f} m above the support it left; a placed object is released with the open gripper clear).
+"""
+
+
+FINISH_REVIEW_ADDENDUM = _finish_review_addendum(config.P_FINISH_REVIEW)
+
+# Appended only when `limit_escape_v2` (F6) is enabled: mechanism notes of what F6 changes in the agent's results.
+LIMIT_ESCAPE_V2_ADDENDUM = """
+JOINT LIMITS AND HIDDEN PAYLOADS (limit_escape_v2; fixed harness settings):
+A contact move_relative with quaternion_wxyz=null may turn the hand (at most 0.30 rad from its entry orientation)
+when the move would drive a joint within 0.015 rad of its limit closer to it; its result then reports
+orientation_released_rad. Give quaternion_wxyz when the orientation matters. During contact steps, joints within
+0.015 rad of a limit are also steered inward through the arm's redundancy.
+When no camera sees a held payload at a transit start, the transit uses the payload model built earlier for the same
+grip or, for a certified thin hold, the slab between the pads; the unseen rest of the object is then not
+collision-checked, so give it clearance in obstacle_map.
+"""
+
+# v9 F9 limit_pin_escape (F9_DESIGN 2.7): mechanism notes, built from the switch's parameters. Appended by
+# instructions() only when F9 is on AND P_LIMIT_PIN_ESCAPE.prompt_addendum is True (DECISIONS D2: no prompt change
+# until the user approves the text; the default is False).
+def _limit_pin_escape_addendum(P):
+    levels = ", then ".join(f"{L:.3f}" for L in P.levels_rad)
+    wrist = f"{min(P.wrist_joints)}-{max(P.wrist_joints)}"
+    return f"""
+WRIST JOINTS HELD AT A LIMIT BY THE LOAD (limit_pin_escape; fixed harness settings):
+pin = "joint N pinned": arm joint N ({wrist}) is at, or within {P.trigger_margin_rad:.3f} rad of, its limit while its drive pushes it inward,
+i.e. the load on the hand holds it there. During a contact move whose own hand motion does not drive that joint
+further into its limit, the harness adds an inward command offset to that joint of {levels} rad
+(one step each) until it moves. Each such step is previewed first (arm, palm, fingers and held object against
+observed surfaces; the arm against itself) and is not taken if it would bring any of them closer than the guard
+distances. A freed joint keeps a decaying offset until that move ends. pin_escape: freed, not_freed ({P.levels_rad[-1]:.3f} rad did not
+move it), refused (pin_refused_by names the preview), declined (the commanded hand motion drives the joint into its
+limit, see hand_motion_toward_limit), waived (a wait or gripper command ran while the joint stayed at its limit). At a
+transit start a pinned joint may stay at its limit for up to {P.grace_steps} steps while the path's own motion moves it;
+pin_escape=still_pinned when the transit stopped with it there.
+"""
+
+
+LIMIT_PIN_ESCAPE_ADDENDUM = _limit_pin_escape_addendum(config.P_LIMIT_PIN_ESCAPE)
+
+# v9 chassis switches (PLAN rev 2, 1.7): documentation of the agent-visible result fields they add, field ->
+# (switch, type, meaning). instructions() never reads it: no prompt text changes (DECISIONS D2). F7's contact fields
+# are flat at the top level of a robot_self_collision result (the reason is unchanged), so P1's _stop_details keeps
+# them in segment_history; directions are in the world frame of xyz_m. Every value comes from joint encoders, the
+# harness's robot model or its own command preview.
+CHASSIS_FEEDBACK_FIELDS = {
+    "self_stop": ("self_collision_escape", "str",
+                  "which F7 rule stopped: preview_enter_zone, worse_than_coast, floor, hold_worse, entered_band, "
+                  "measured_worse, sweep_enter, sweep_worse (inside the zone a step is refused when its predicted or "
+                  "measured self clearance falls below the segment-entry clearance minus 0.3 mm or below 1 mm and below "
+                  "what coasting gives)"),
+    "self_pair": ("self_collision_escape", "str", "robot bodies of the closest self pair (fine witness), e.g. "
+                                                  "panda_link1-panda_link5"),
+    "self_clearance_m": ("self_collision_escape", "float", "self clearance now (the guard's 12 mm metric; band 0.004)"),
+    "self_predicted_clearance_m": ("self_collision_escape", "float",
+                                   "self clearance predicted for the refused step (preview stops only)"),
+    "hand_escape_translation_dir": ("self_collision_escape", "list[3] | null",
+                                    "unit grip-site translation measured on the robot model (D26 line search over the "
+                                    "gradient direction and the six base axes, 1 mm steps up to 10 mm) whose self "
+                                    "clearance never decreases and ends highest; null when none stays non-decreasing "
+                                    "for 5 mm"),
+    "hand_escape_rotation_axis": ("self_collision_escape", "list[3] | null",
+                                  "unit grip-site rotation axis, measured the same way (0.02 rad steps up to 0.1 rad); "
+                                  "null when none stays non-decreasing for 0.04 rad"),
+    "hand_escape_valid_mm": ("self_collision_escape", "float | null",
+                             "length (mm) along hand_escape_translation_dir up to which the self clearance never "
+                             "decreased"),
+    "hand_escape_gain_mm": ("self_collision_escape", "float | null",
+                            "measured self-clearance gain (mm) at hand_escape_valid_mm"),
+    "hand_escape_valid_rad": ("self_collision_escape", "float | null",
+                              "angle (rad) about hand_escape_rotation_axis up to which the self clearance never "
+                              "decreased"),
+    "hand_escape_rot_gain_mm": ("self_collision_escape", "float | null",
+                                "measured self-clearance gain (mm) at hand_escape_valid_rad"),
+    "hand_escape_mm_per_cm": ("self_collision_escape", "float | null",
+                              "measured self-clearance gain (mm) of 1 cm along hand_escape_translation_dir; only when "
+                              "the valid length is the full 10 mm"),
+    "hand_escape_mm_per_0p1_rad": ("self_collision_escape", "float | null",
+                                   "measured self-clearance gain (mm) of 0.1 rad about hand_escape_rotation_axis; only "
+                                   "when the valid angle is the full 0.1 rad"),
+    "self_escalated_reason": ("self_collision_escape", "str",
+                              "after a 0-action self refusal the other candidates ran and failed in place; the last "
+                              "one's reason (e.g. no_path, or robot_self_collision when every one was refused for self "
+                              "collision too; the result is still the first self refusal)"),
+    "self_escalated_candidates": ("self_collision_escape", "list[{candidate, reason, self_stop}]",
+                                  "every candidate that ran after the self refusal, in order: its index, its reason "
+                                  "and its self_stop (null unless it was a self refusal too)"),
+    "detail (TRACE arm self term)": ("self_collision_escape", "dict {pair, d, need, relief}",
+                                     "TRACE arm check reason self_collision: closest self pair, its distance (m), the "
+                                     "need (m) and whether the start relief applied; reaches the agent through the "
+                                     "transit's trace reason"),
+    # v9 F8 zone_guard_align: nested in a transit's guard_stop info (evidence.detail.detail), only for a stop inside a
+    # start/end zone; the robot model, the certified plan and the snapshot's observed geometry
+    "zone": ("zone_guard_align", "str", "guard_stop inside the path's start, end or both zones (5 cm of the ends)"),
+    "need_v8": ("zone_guard_align", "float", "the clearance (m) the v8 guard would have required at this step"),
+    "plan_clearance": ("zone_guard_align", "float",
+                       "the certified plan's clearance (m) of the stopping check near the current path index"),
+    "allowance": ("zone_guard_align", "float",
+                  "tracking allowance (m): an in-zone step may be this much below the certified plan's clearance"),
+    # v9 F9 limit_pin_escape: top level of a contact result in which F9 engaged (any reason), and of a transit result
+    # that stopped with a pinned-start joint (promoted from the run detail, PLAN 1.6); joint encoders, model limits,
+    # the harness's own commands and gate geometry
+    "pin": ("limit_pin_escape", "str", "\"joint N pinned\": arm joint N held at (or within 0.010 rad of) its limit by "
+                                       "the load while its drive pushed it inward"),
+    "pinned_joint": ("limit_pin_escape", "int", "the pinned arm joint (1-7)"),
+    "pinned_limit": ("limit_pin_escape", "str", "upper or lower: the limit the joint is at"),
+    "pinned_margin_rad": ("limit_pin_escape", "float", "the joint's margin to that limit at the last reading (rad)"),
+    "pin_escape": ("limit_pin_escape", "str",
+                   "freed, not_freed (the last inward offset level did not move it), refused (a preview refused the "
+                   "offset step), declined (the commanded hand motion drives the joint into its limit), waived (a "
+                   "wait or gripper command ran while the joint stayed at its limit), still_pinned (transit)"),
+    "pin_max_bias_rad": ("limit_pin_escape", "float", "largest inward command offset sent to the joint (rad)"),
+    "pin_refused_by": ("limit_pin_escape", "str",
+                       "the preview that refused the offset step: self_clearance, arm, palm, finger, payload, plane_*, "
+                       "unknown_payload / unknown_finger / unknown_palm (deeper into unobserved space), payload_self "
+                       "(held object against the arm), joint_preview, obstacle, f7"),
+    "pinned_start": ("limit_pin_escape", "bool", "transit joint_limit stop of a joint that started pinned"),
+    "start_margin_rad": ("limit_pin_escape", "float", "that joint's start margin min(plan start, measured start)"),
+    "pin_reason": ("limit_pin_escape", "str",
+                   "why the start grace ended: grace_expired, below_floor, outside_start_zone, self_clearance"),
+    "joint": ("limit_pin_escape", "int", "transit joint_limit stop: the binding joint (1-7)"),
+}
+
 
 STATE_DECIMALS = P1_STATE_DECIMALS = 6  # 1 um / 1 urad: below the sensors' float32 resolution at these magnitudes
 
@@ -264,8 +414,17 @@ p1_compact_fields = compact_state_fields
 
 
 def instructions():
-    """Return INSTRUCTIONS plus FEEDBACK_ADDENDUM when `protocol_feedback` is enabled."""
-    return INSTRUCTIONS + FEEDBACK_ADDENDUM if config.on("protocol_feedback") else INSTRUCTIONS
+    """Return INSTRUCTIONS plus FEEDBACK_ADDENDUM when `protocol_feedback` is enabled, FINISH_REVIEW_ADDENDUM when
+    `finish_review` is and LIMIT_ESCAPE_V2_ADDENDUM when `limit_escape_v2` is (each only behind its own switch, so
+    every earlier setting's prompt is unchanged)."""
+    text = INSTRUCTIONS + FEEDBACK_ADDENDUM if config.on("protocol_feedback") else INSTRUCTIONS
+    if config.on("finish_review"):
+        text += FINISH_REVIEW_ADDENDUM
+    if config.on("limit_escape_v2"):
+        text += LIMIT_ESCAPE_V2_ADDENDUM
+    if config.on("limit_pin_escape") and config.P_LIMIT_PIN_ESCAPE.prompt_addendum:
+        text += _limit_pin_escape_addendum(config.P_LIMIT_PIN_ESCAPE)   # v9 F9: only after the user approves (D2)
+    return text
 
 
 class ProtocolRepairError(ValueError):

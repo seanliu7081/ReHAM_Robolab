@@ -118,6 +118,9 @@ class ReHAMInferenceClient(InferenceClient):
         from . import config
         if config.version() != "v8":
             self.harness.log("harness_version", **config.describe())
+        # T1 infra: GPU warmup of TRACE once per process before the first real request (simulation paused, no steps)
+        from .tracemotion import maybe_warm_trace
+        maybe_warm_trace(device, log=self.harness.log)
         return run_reham(self.harness)
 
     def _worker(self):

@@ -22,9 +22,10 @@ def q_reference(p, start_q, cand):
     return start_q + s[:, None] * (qe - start_q)
 
 
-def certify(obj, theta_1, req, cand, arm_check, n=128):
-    """(accepted, cert). cert: report rows, flags, reason when rejected, arm summary, rolled-out q, slack, timed."""
-    rep = obj.dense_report(theta_1, n)
+def certify(obj, theta_1, req, cand, arm_check, n=128, rep=None):
+    """(accepted, cert). cert: report rows, flags, reason when rejected, arm summary, rolled-out q, slack, timed.
+    rep: obj.dense_report(theta_1, n) when the caller has it already (the same path with another posture)."""
+    rep = obj.dense_report(theta_1, n) if rep is None else rep
     cert = {"report": rep["rows"], "flags": obj.flags}
     bad = [r["term"] for r in rep["rows"] if r["role"] != "prefer" and r["max_violation"] > 1.0]
     if bad:

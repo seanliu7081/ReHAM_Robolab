@@ -80,7 +80,7 @@ Select a preset with `--mode`, or compose a custom ablation subset with `--featu
 | :--- | :--- | :--- | :--- |
 | **`baseline`** | *(none)* | Baseline | Base ReHAM + TRACE harness. |
 | **`execution`** | `close_gate`, `self_clearance`, `contact_leash`, `standoff_relay`, `thin_attach`, `limit_escape` | **Byte-identical** | Execution and perception upgrades only — zero changes to model instructions or request schema. |
-| **`full`** | All 6 execution features + `protocol_feedback` | Appends structured feedback field docs (`+1.7%` net input tokens) | Execution upgrades plus native `1280×720` depth ranging, anchor memory, structured execution/settle feedback, and 6-decimal numeric compaction. |
+| **`full`** | All 6 execution features + `protocol_feedback` + `finish_review` + `trace_search` | Appends structured feedback field docs (`+1.7%` net input tokens) and the finish-review addendum | Execution upgrades plus native `1280×720` depth ranging, anchor memory, structured execution/settle feedback, 6-decimal numeric compaction, TRACE's search by pose (`trace_search`, in `full` since 2026-12-11; earlier `full` runs had it off), and the finish review (`finish_review`, in `full` since 2026-12-11 after its Stage-2 check; earlier `full` runs, params hash `befbab08`, had it off). |
 
 ### Feature Switches (`--features`)
 
@@ -93,6 +93,22 @@ Select a preset with `--mode`, or compose a custom ablation subset with `--featu
 | `thin_attach` | `thin_attach.py` | Proprioceptive thin-object grasp certification (finger off closed stop + continuous rise) and slip-to-thin grip handover without false `grip_lost`. |
 | `limit_escape` | `limit_escape.py` | Noise-floored unidirectional joint-limit release, active inward brake recovery, and upright-first wrist planning before flipped-wrist fallback. |
 | `protocol_feedback` | `protocol.py`, `measure.py`, `droid_sim.py` | Native `1280×720` point ranging with `local_geometry`, `measured_anchors` (latest 8), `segment_history` targets/stop details, structured feedback (`close_check`, `thin_check`, `joint_limit` direction, `finish_settle_review` clearances), and 6-decimal request compaction. |
+| `trace_search` | `traceplan/service.py`, `traceplan/search.py`, `traceplan/solvers.py`, `tracemotion.py` | TRACE requests search by distinct end pose: straight lines to 4 poses with posture retry, certified planner seeds returned first, then one search per pose (2 seeds) on one 10 s clock for the whole call, and the most useful failure reported. The harness reuses IK answers between the straight and full requests and skips straight lines that already failed. |
+| `finish_review` | `reham.py`, `protocol.py` | On a tentative finish: rises an open, empty hand clear of the scene before the settle hold (orientation kept; skipped when observed surface lies between the open pads), reads the fingers on every settle-hold step so a slipped thin hold is released before the review, adds the whole held object's lowest point (payload model + RGB-D cluster at the pads) for a closed hand that holds something, and sends a structured inventory / seating / clearance checklist with every settle review. |
+| `self_collision_escape` | `droid_model.py`, `self_escape.py`, `reham.py`, `body.py`, `tracemotion.py` | Outside every preset until its live check passes. Replaces the contact-segment self-collision stop (DROID self model, 4 mm band) with a self-distance zone guard on encoder data and the robot model: a step that would enter the 5.5 mm zone is scaled or stopped beforehand, inside the zone a step is allowed when its predicted and measured self clearance stay at least the segment-entry clearance minus 0.3 mm and above 1 mm, or no lower than plain coasting gives, else it is scaled or stopped (a hold step below plain coasting stops), with a finger-sweep check for `set_gripper` and a gravity-sag correction of the wrist prediction; the null-space posture relief is built but off by default (`relief_rad` 0.0); a 0-action self refusal no longer ends the candidate loop. TRACE adds a self term to its arm check (a path that starts near the band may leave it, but not below 1 mm, or 0.3 mm below its start if that is lower, and not more than 0.5 mm deeper on the fine metric than its best so far) and prefers self-clear IK end postures. Refusals report the closest pair, the clearances and a hand escape direction. |
+| `limit_pin_escape` | `limit_pin.py`, `guard.py`, `reham.py`, `tracemotion.py` | Outside every preset until its live check passes. A transit that starts with a wrist or arm joint pinned at (or within 10 mrad of) a limit gets up to 4 checks in its start zone in which that joint may read at its stop (not below its start margin minus 0.6 mrad, and not while the self distance falls into a 14 mm band); the contact predictor holds such joints. In a contact move, a wrist joint (J5-J7) that the load holds at its limit (the command asks >= 2 mrad inward, the joint does not move) gets an inward command offset of 30, then 60, then 90 mrad, one step each, each step previewed first (joint preview, the scene against the coast without the offset, one step and a 15-step settle, a 14 mm self-distance band, unknown space, the held payload against the arm links); once freed the offset decays; a wait or gripper move at the limit is not stopped while the joint stays put (30 steps). Results report pin, pinned_joint, pinned_limit, pinned_margin_rad, pin_escape and pin_max_bias_rad. No prompt change (`prompt_addendum` False). |
+| `observe_wrist_load` | `wrist_load.py`, `wrist_control.py` | Log causal J5–J7 disturbance estimates during held contact motions. This diagnostic mode is exclusive with the two active modes. |
+| `persistent_wrist_load` | `wrist_load.py`, `wrist_control.py`, `reham.py` | Check a first-step recovery only when the current command would stop on one wrist joint and the same grasp has recent evidence of inward motion under load. |
+| `adaptive_wrist_load` | `wrist_load.py`, `wrist_control.py`, `limit_pin.py` | Check the adjacent F9 level after a measurable but insufficient response. Refuse a new intervention on uncertain response, unknown payload clearance or conflicting intent. |
+
+### Experimental wrist recovery in RoboLab simulation
+
+Each mode requires `self_collision_escape` and `limit_pin_escape`. All presets leave them off. For a matched control, use the features in `full` plus `self_collision_escape,zone_guard_align,limit_pin_escape`. Add either active feature or both for ablations. Internal keys WO, WP and WR correspond to the rows above. The prompt and null-space relief setting are unchanged.
+
+Only a completed physical step can add evidence. The observer uses encoder states and applied actuator targets to estimate an equivalent angular disturbance. It cannot identify object mass or exclude every hidden support. All added commands must pass normal F9 and F7 checks. The upper bias levels are specific to the RoboLab simulator. This experimental controller has no hardware validation.
+
+The `v9_wrist_*` events preserve segment order, proposals, actual send attempts, measurements and exits. A send alone does not demonstrate recovery. For local CPU verification run `.venv/bin/python -m pytest -q tests/test_wrist_load*.py`.
+
 
 ---
 
@@ -218,7 +234,7 @@ ReHAM_Robolab/
 | **`execution`** | `12 / 20` (60%) | `0.43×` | `0.40` | `1` | `1` | `330` |
 | **`full`** | `10 / 20` (50%) | `0.43×` | `0.35` | `0` | `0` | `347` |
 
-\* Official RoboLab collisions after grasp-window and offline carried-target filtering (`scripts/reham_metrics.py`). All runs pass `scripts/audit_robolab_eval.py` with `private_key_matches = 0`. Full 120-task evaluations are pending.
+\* Official RoboLab collisions after grasp-window and offline carried-target filtering (`scripts/reham_metrics.py`). All runs pass `scripts/audit_robolab_eval.py` with `private_key_matches = 0`. Full 120-task evaluations are pending. The `full` row predates `trace_search`.
 
 ---
 

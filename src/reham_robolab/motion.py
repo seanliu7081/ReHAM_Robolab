@@ -506,7 +506,9 @@ class Executor:
                         detector(self.robot, F, F0, k + 1)
                     return stop("tube_exit", k1, err)
                 if guard is not None:
-                    bad = guard.check(measured[-1])
+                    # v9 F8 (PLAN 1.3): the loop index goes only to index-aware guards; every other guard gets v8's call
+                    bad = guard.check(measured[-1], k) if getattr(guard, "index_aware", False) \
+                        else guard.check(measured[-1])
                     if bad is not None:
                         return stop("guard_stop", k1, err, **bad)
                 if detector is not None:

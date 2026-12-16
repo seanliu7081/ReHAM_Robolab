@@ -249,13 +249,15 @@ class F2Contact:
             self.p_set, self.v_set, lead = free_setpoint_step(self.p_set, self.v_set, goal, p, L_free, self.cm.dt, self.P)
             mode = "free"
         self._leash = L_contact if self.short else L_free
-        self._row.update(mode=mode, L_free_m=L_free, L_contact_m=L_contact)
+        if self._row is not None:   # v9 F9 (PLAN 1.5 L2): no row on a step whose sensing is frozen (pin armed)
+            self._row.update(mode=mode, L_free_m=L_free, L_contact_m=L_contact)
         return lead
 
     def contact_leash(self, lead, direction) -> float:
         L_free, L_contact = leash_lengths(self._J, _unit(lead, direction), self.P)
         self._leash = L_contact
-        self._row.update(mode="contact", L_free_m=L_free, L_contact_m=L_contact)
+        if self._row is not None:   # v9 F9 (PLAN 1.5 L2): as free_lead
+            self._row.update(mode="contact", L_free_m=L_free, L_contact_m=L_contact)
         return L_contact
 
     def band(self, on) -> None:

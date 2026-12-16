@@ -14,6 +14,12 @@ the sequencer's reactions:
   program_error   drop the offending language terms (reported at the next REPAIR) and re-request.
 The straight line is tried first (mode "straight"); only when it fails is CP-5's planner path computed and added
 as a seed for the full request (mode "v0" or "trace").
+v9 T1 (trace_search): both requests carry meta["pose_search"] (TRACE's search by pose, one clock of
+P_TRACE_SEARCH.budget_ms for the whole call), the full request skips the straight lines the straight request failed
+on the same snapshot (meta["straight_failed"]), IK answers are reused between the two requests, and the planner
+path is attached to every end whose posture is as close to its last configuration as the nearest one's.
+v9 T2 (trace_margins): a flow that would give up, and whose refusal binds by less than tier 2 relaxes, runs once more
+on the same snapshot at tier 2 (trace_margins.py: margins, payload cover, limits); the per-step guard stays live.
 """
 from __future__ import annotations
 
@@ -23,7 +29,7 @@ from collections import Counter
 import numpy as np
 from traceplan.contract import TraceRequest, contact_exempt
 
-from . import config
+from . import config, trace_margins
 from .body import hand_spheres, make_arm_check, make_ik_check, payload_spheres
 from .exceptions import EpisodeStopped, StageFailure
 from .guard import StepGuard
@@ -36,6 +42,49 @@ from .snapshot import build_snapshot, entity_of
 from .tactile import MeasuredRobotSweep
 
 TRACE = {"max_looks": 2, "q_tol": 0.02, "seed_budget_s": 2.0, "carve_step": 0.15}
+
+# T1 infra (P1/P2 Stage 0): one dummy TRACE search per process and device before the first real request
+WARMUP = {"scene": "S2", "budget_ms": 5000.0}
+_warmed = set()
+
+
+def warm_trace(device, log=None, svc_cfg=None):
+    """One dummy TRACE search on an analytic scene, once per process and device. traceplan.synthetic's S2 puts a box
+    across the straight line, so the straight line fails, then the search, the dense check and the certificate run.
+    The first search of a fresh process pays the GPU's one-time costs: CUDA context, lazy kernel loading, allocator
+    growth. Live that is about 7 s (analysis/reham_search_budget_20261210/step1/NOTES.md), and T1's one clock per call
+    would otherwise take it from the episode's first real request. The dummy search is policy-blind: an analytic scene,
+    a trivial arm check, no harness state, no log_dir (nothing reaches trace/ or the replay files). Every TRACE request
+    re-seeds numpy and torch (service._Plan), so later requests draw the same numbers. Returns the record it logged as
+    `trace_warmup`, or None when this device is already warm. Never raises: a failed warmup is logged and skipped."""
+    key = str(device)
+    if key in _warmed:
+        return None
+    _warmed.add(key)
+    t = time.perf_counter()
+    try:
+        from traceplan import synthetic
+        from traceplan.service import TraceService
+        sc = synthetic.standard_scenes()[WARMUP["scene"]]
+        P = config.P_TRACE_SEARCH
+        req = synthetic.make_request(sc, request_id="warmup", seed=0, budget_ms=WARMUP["budget_ms"], mode="trace",
+                                     meta={"pose_search": {"seeds": P.seeds, "posture_retry": P.posture_retry,
+                                                           "start_slack": P.start_slack}})
+        resp = TraceService({**(svc_cfg or {}), "device": key}).plan(req, sc["snap"], synthetic.trivial_arm_check)
+        rec = {"device": key, "result": resp.result, "stage": resp.stats.get("stage")}
+    except Exception as exc:  # noqa: BLE001 -- the warmup is an optimisation; the episode must not depend on it
+        rec = {"device": key, "result": "error", "error": repr(exc)[:300]}
+    rec["ms"] = round(1e3 * (time.perf_counter() - t), 1)
+    if log is not None:
+        log("trace_warmup", **rec)
+    return rec
+
+
+def maybe_warm_trace(device, log=None):
+    """warm_trace behind trace_search (T1): baseline and execution keep their behaviour byte-identical (no warmup)."""
+    if not config.on("trace_search"):
+        return None
+    return warm_trace(device, log)
 
 
 def _robot_steps(h):
@@ -64,6 +113,7 @@ class TraceMotion:
         self._hands = {}
         self._last_touch = None
         self._robot_sweep = None
+        self._ik_cache = None          # v9 T1: IK answers of one snapshot and robot state (one pass of move's loop)
 
     @property
     def svc(self):
@@ -85,27 +135,25 @@ class TraceMotion:
         (done, dropped, or how it stopped after the one re-request), or None when nothing was certified. A retreat
         never looks or calls the model: anything but a certificate returns None (the caller's move_line).
         keep_ends: how many end candidates TRACE keeps after its end test (default its own G); self.last_end is the
-        end the executed path went to."""
+        end the executed path went to.
+        v9 T2: where the move would give up, a strict near-miss (trace_margins.near_miss) runs the flow once more on
+        the same snapshot at tier 2 (one retry per move); its certificate goes through the same validity check and
+        execution as any other."""
         from .exceptions import StageFailure
         h = self.h
         looks, slow, retried, seeded, looked_unseen = 0, False, False, False, False
+        t2_left, t2_cert = config.on("trace_margins"), None
         self.last_end = self.last_standoff = None
         while True:
-            h.carve_robot()
-            snap = self._snapshot(tag)
-            req = self.request(snap, ends, tag, finger, entity, approach, slow, "straight", keep_ends)
-            resp = self.plan(req, snap, finger)
+            if t2_cert is None:
+                h.carve_robot()
+                snap = self._snapshot(tag)
+                self._ik_cache = {} if config.on("trace_search") else None
+                req, resp, seeded = self._flow(snap, ends, tag, finger, entity, approach, slow, keep_ends, seeded,
+                                               seed_goal, goal_near)
+            else:
+                (req, resp), t2_cert = t2_cert, None    # v9 T2: the retry of the last pass certified on its snapshot
             r = resp.result
-            # no end survived its own check (lateral window, clearance, IK): seeds and search cannot change that
-            terminal = (r == "not_certifiable" and resp.look_at.get("axis") == "lateral") or \
-                resp.stats.get("stage") == "terminal"
-            if r in ("conflict", "no_path", "not_certifiable") and not terminal:
-                if not seeded:
-                    self.add_seeds(ends, finger, seed_goal, goal_near)
-                    seeded = True
-                req = self.request(snap, ends, tag, finger, entity, approach, slow, self.mode, keep_ends)
-                resp = self.plan(req, snap, finger)
-                r = resp.result
             if r == "certified":
                 if not self.valid(req, resp, snap):
                     self.react(req, "void_certificate")
@@ -162,10 +210,41 @@ class TraceMotion:
                 looked_unseen, slow = True, True
                 self.react(req, "relax", why=why)
                 continue
+            if t2_left and not retreat and self.depth == 0 and trace_margins.near_miss(why):
+                # v9 T2: the flow missed by less than tier 2 relaxes: once more at tier 2, on the same snapshot
+                t2_left = False
+                req2, resp2, seeded = self._flow(snap, ends, tag, finger, entity, approach, slow, keep_ends, seeded,
+                                                 seed_goal, goal_near, tier=2)
+                self.react(req2, "t2_retry", after=req.request_id, why=why, result=resp2.result,
+                           why_t2=None if resp2.result == "certified" else self.why(resp2))
+                if resp2.result == "certified":
+                    t2_cert = (req2, resp2)
+                    continue
             self.react(req, "fallback" if retreat else "next_candidate", result=r, why=why)
             h.last_move = {"tag": tag, "status": "no_path", "planner": "trace", "result": r,
                            "request": req.request_id, "why": why}
             return None
+
+    def _flow(self, snap, ends, tag, finger, entity, approach, slow, keep_ends, seeded, seed_goal, goal_near, tier=1):
+        """The planned flow on one snapshot: the straight request; unless it certifies or no end survived its own
+        check, the planner seeds (once per move) and the full request. tier 2: v9 T2's margins, payload cover and
+        limits. Returns (request, response, seeded)."""
+        kw = {"tier": tier} if tier != 1 else {}        # tier 1: the calls of v8 and T1 as they were
+        req = self.request(snap, ends, tag, finger, entity, approach, slow, "straight", keep_ends, **kw)
+        resp = self.plan(req, snap, finger)
+        r = resp.result
+        # no end survived its own check (lateral window, clearance, IK): seeds and search cannot change that
+        terminal = (r == "not_certifiable" and resp.look_at.get("axis") == "lateral") or \
+            resp.stats.get("stage") == "terminal"
+        if r in ("conflict", "no_path", "not_certifiable") and not terminal:
+            if not seeded:
+                self.add_seeds(ends, finger, seed_goal, goal_near)
+                seeded = True
+            skip = {"straight_failed": list(resp.stats.get("straight_failed") or [])} \
+                if config.on("trace_search") else None
+            req = self.request(snap, ends, tag, finger, entity, approach, slow, self.mode, keep_ends, skip, **kw)
+            resp = self.plan(req, snap, finger)
+        return req, resp, seeded
 
     def why(self, resp):
         """Typed reason of a refusal, in the terms the sequencer and System 1 can act on: which body, what it meets
@@ -210,39 +289,74 @@ class TraceMotion:
         h.rebuild_map(h.frames[-8:])
         return True
 
-    def request(self, snap, ends, tag, finger, entity, approach, slow, mode, keep_ends=None):
+    def request(self, snap, ends, tag, finger, entity, approach, slow, mode, keep_ends=None, extra_meta=None, tier=1):
+        """tier 2 (v9 T2): trace_margins' ladder (safety terms, the arm check in plan(), the retimed tube), payload
+        cover and limits; meta["tier"] = 2."""
         h = self.h
         self.n += 1
+        t2 = tier == 2
+        margins = trace_margins.ladder() if t2 else LADDER
         holding = entity_of(h, h.held) if h.held is not None else None
         phase = "carry" if holding is not None else "move"
         st = h.cur_stage
         terms = compile_terms((st.get("terms") or []) if st else [], h, phase, holding, approach, entity)
-        terms += [relax(t) if slow and t.level == "strict" else t for t in safety_terms(h, phase, LADDER, ZONE, holding)]
+        terms += [relax(t) if slow and t.level == "strict" else t for t in safety_terms(h, phase, margins, ZONE, holding)]
         key = round(float(finger), 4)
         if key not in self._hands:
             self._hands[key] = hand_spheres(h.rm, finger)
-        bodies = self._hands[key] + payload_spheres(h.checker.attached) if holding is not None else self._hands[key]
+        if t2 and holding is not None:
+            bodies = self._hands[key] + payload_spheres(h.checker.attached, trace_margins.body())
+        else:
+            bodies = self._hands[key] + payload_spheres(h.checker.attached) if holding is not None else self._hands[key]
         Rs, ps = h.rb.eef_pose()
-        return TraceRequest(f"{self.n:04d}_{tag}", snap.version, self.n, self.budget_ms, Rs, ps, h.rb.q()[:7].copy(),
-                            float(finger), holding, ends, terms, bodies, LADDER,
-                            trace_limits(LIMITS_HOLDING if holding is not None else LIMITS), mode=mode, zone=ZONE,
-                            meta={"tag": tag, "stage": st["id"] if st else None, "phase": phase,
-                                  **({"keep_ends": int(keep_ends)} if keep_ends else {})})
+        budget, meta = self.budget_ms, {"tag": tag, "stage": st["id"] if st else None, "phase": phase,
+                                        **({"keep_ends": int(keep_ends)} if keep_ends else {})}
+        if config.on("trace_search"):
+            P = config.P_TRACE_SEARCH
+            budget = P.budget_ms
+            meta["pose_search"] = {"seeds": P.seeds, "posture_retry": P.posture_retry, "start_slack": P.start_slack}
+        if config.on("zone_guard_align"):
+            meta["look_exclude_held"] = True        # v9 F8 PE-14: TRACE's look_rule skips the held entity
+        meta.update(extra_meta or {})
+        if t2:
+            meta["tier"] = 2
+        limits = trace_margins.limits() if t2 else LIMITS_HOLDING if holding is not None else LIMITS
+        return TraceRequest(f"{self.n:04d}_{tag}", snap.version, self.n, budget, Rs, ps, h.rb.q()[:7].copy(),
+                            float(finger), holding, ends, terms, bodies, margins, trace_limits(limits), mode=mode,
+                            zone=ZONE, meta=meta)
 
     def plan(self, req, snap, finger):
         h = self.h
         h.log("trace_request", id=req.request_id, tag=req.meta["tag"], n_ends=len(req.ends), mode=req.mode,
-              scene_version=req.scene_version, n_terms=len(req.terms))
-        arm, ik = make_arm_check(h, LADDER, ZONE, finger), make_ik_check(h, finger)
+              scene_version=req.scene_version, n_terms=len(req.terms),
+              **({"tier": 2} if req.meta.get("tier") == 2 else {}))
+        # v9 T2: a tier-2 request's arm check uses its own ladder (tier 1's is LADDER)
+        margins = req.margins if config.on("trace_margins") else LADDER
+        arm, ik = make_arm_check(h, margins, ZONE, finger), make_ik_check(h, finger)
         calls = req.meta.setdefault("callbacks", [])    # the harness's answers, logged with the request for replay
+        if config.on("self_collision_escape"):
+            # v9 F7: the IK calls whose answer ik_prefer changed (filled while TRACE plans, so its req archive has them)
+            req.meta["f7_ik"] = getattr(ik, "f7_reorders", [])
 
         def arm_rec(R, p, s, q_ref):
             out = arm(R, p, s, q_ref)
             calls.append(("arm", np.asarray(p, np.float32), out))
             return out
 
+        cache = self._ik_cache
+
         def ik_rec(R, p, q_seed=None):
-            out = ik(R, p, q_seed)
+            key = None
+            if cache is not None:          # v9 T1: the same snapshot and robot state answer the same
+                key = tuple(None if a is None else (np.round(np.asarray(a, float), 6) + 0.0).tobytes()
+                            for a in (R, p, q_seed)) + (round(float(finger), 4),)
+            if key is not None and key in cache:
+                ok, q = cache[key]
+                out = (ok, None if q is None else np.array(q, float))
+            else:
+                out = ik(R, p, q_seed)
+                if key is not None:
+                    cache[key] = (out[0], None if out[1] is None else np.array(out[1], float))
             calls.append(("ik", np.asarray(p, float), out))
             return out
         t = time.time()
@@ -258,9 +372,60 @@ class TraceMotion:
               end_index=resp.end_index, quote=resp.quote, look_at=resp.look_at, findings=resp.findings,
               closed_by_contact=st.get("closed_by_contact"), ends_dropped=st.get("ends_dropped") or None,
               arm=st.get("arm"), end_unseen=st.get("end_unseen"))
+        if config.on("self_collision_escape"):
+            from .reham import switch_safe              # lazy: reham imports this module (DECISIONS, test-rig notes)
+            switch_safe(h, self._f7_trace_log, req, resp, snap, arm, ik)
+        if config.on("zone_guard_align"):
+            from .reham import switch_safe
+            switch_safe(h, self._f8_plan_log, req, resp, arm)
         if self.true_scene_hook is not None:
             self.true_scene_hook(req.request_id)
         return resp
+
+    def _f7_trace_log(self, req, resp, snap, arm, ik):
+        """v9 F7 self_collision_escape (PLAN step 1 events; F7_DESIGN 2.5, 2.7), after the trace_result log:
+        - v9_f7_trace when the request's arm checks refused a path by the self term, used the start relief, started
+          with d12 < zone_m, had an IK answer reordered (req.meta["f7_ik"]), or was rerouted. `rerouted`: certified
+          while F7 changed the outcome, by refusals or IK reorders in this request or in an earlier request on the same
+          snapshot (`prior_changed`: e.g. the straight request F7 refused before this full request, or tier 1 before
+          tier 2), so its exec_timed joins F7's changed set. decision: escalated if rerouted, stopped if refused and
+          uncertified, else info. certified_min_d / certified_end_d: d12 of the certified rollout (capped at
+          trace_cap_m), from the request's last arm call (TRACE returns on the first certificate). f7_s: the
+          F7 self-term time of the request (s, SI per PLAN 1.7; timing-dependent, dropped by byte comparisons).
+        - v9_f7_relieved (kind trace_start) when the request certified on a rollout that used the start relief
+          (v8_would_stop false: v8's arm check has no self term).
+        Robot model and the request's own answers only (no simulator state)."""
+        from .reham import _m5, switch_log
+        st = getattr(arm, "f7_stats", None)
+        if st is None:
+            return
+        h, P7 = self.h, config.P_SELF_COLLISION_ESCAPE
+        n_ik = len(req.meta.get("f7_ik") or ())
+        seen = getattr(self, "_f7_pass", None)
+        if seen is None or seen["snap"] is not snap:     # a new pass of move() plans on a new snapshot
+            seen = self._f7_pass = {"snap": snap, "changed": 0}
+        prior = seen["changed"]
+        seen["changed"] += st["refused"] + n_ik
+        certified = resp.result == "certified"
+        last = st["last"] if certified and st["last"] is not None and st["last"]["ok"] else None
+        rerouted = bool(certified and (st["refused"] or n_ik or prior))
+        ms = st["ms"] + (getattr(ik, "f7_stats", None) or {}).get("ms", 0.0)
+        if st["refused"] or st["relieved"] or st["start_d"] < P7.zone_m or n_ik or rerouted:
+            decision = "escalated" if rerouted else "stopped" if st["refused"] and not certified else "info"
+            switch_log(h, "v9_f7_trace", decision=decision, id=req.request_id, request_id=req.request_id,
+                       mode=req.mode, result=resp.result, start_d=_m5(st["start_d"]),
+                       start_fine=_m5(st["start_fine"]), calls=st["calls"], refused=st["refused"],
+                       relieved=st["relieved"], ik_reordered=n_ik, prior_changed=prior, rerouted=rerouted,
+                       certified_min_d=_m5(last["min_d"]) if last else None,
+                       certified_end_d=_m5(last["end_d"]) if last else None, f7_s=round(1e-3 * ms, 4))
+        if last is not None and last["relief_samples"]:
+            switch_log(h, "v9_f7_relieved", decision="relieved", kind="trace_start", id=req.request_id,
+                       request_id=req.request_id, v8_would_stop=False, start_d=_m5(st["start_d"]),
+                       f_now=_m5(st["start_fine"]), fine_min=_m5(last["fine_min"]),
+                       fine_best=_m5(last["fine_best"]), relief_samples=last["relief_samples"],
+                       fine_samples=last["fine_samples"], relief_rad=None, relief_scale=None, cap_scale=None,
+                       dropped_by=None, null_norm=None, expected_gain=None, clear_relieved=None,
+                       clear_unrelieved=None)
 
     # ------------------------------------------------------------------------------------------ execution
     def valid(self, req, resp, snap):
@@ -282,17 +447,27 @@ class TraceMotion:
     def execute(self, req, resp, snap, grip, finger):
         h = self.h
         T, tag = resp.timed, req.meta["tag"]
-        guard = StepGuard(h, snap, req, T, LADDER, ZONE, contact=self._contact_entity(req, resp, snap))
+        kw = {"align": config.P_ZONE_GUARD_ALIGN} if config.on("zone_guard_align") else {}
+        pin = config.P_LIMIT_PIN_ESCAPE if config.on("limit_pin_escape") else None
+        if pin is not None:
+            from .self_escape import guard_of       # v9 F9 (PLAN 1.6): PE-12 grace with its self band
+            kw.update(pin=pin, self_check=guard_of(h))
+        guard = StepGuard(h, snap, req, T, LADDER, ZONE, contact=self._contact_entity(req, resp, snap), **kw)
         h._rec("on_plan", T.q, finger, tag, "trace")
         t = time.time()
         first = _robot_steps(h) + 1 if config.version() == "v9" and _robot_steps(h) is not None else None
         try:
             res = h.ex.run_timed(T, cm=h.cm, grip=grip, finger=finger, guard=guard,
-                                 detector=h.detector.guard("contact"),
+                                 detector=(h.detector.guard("contact") if pin is None else
+                                           h.detector.guard("contact", hold_pinned=(guard.f9_P0, pin.pinned_rad))),
                                  drop_check=h._drop_check if h.held is not None else None)
         except (StageFailure, EpisodeStopped) as exc:
             if first is not None:
                 self._log_unreturned(req, first, exc)
+            if getattr(guard, "align", None) is not None:
+                from .reham import switch_safe          # v9 F8: the buffered records, after exec_timed
+                switch_safe(h, self._log_f8, req, guard, first,
+                            "episode_end" if isinstance(exc, EpisodeStopped) else exc.reason)
             raise
         h._tick("execute", t)
         self.counts["executions"] += 1
@@ -305,8 +480,13 @@ class TraceMotion:
             observation.update(contact_detector=dict(signal), force_n=np.round(res.info.get("force", []), 1).tolist())
             res.info.update(observation)
             h.last_move.update(observation)
+        if pin is not None and res.status != "done":
+            res.info.update(guard.f9_feedback())    # v9 F9 (PLAN 1.6): before exec_timed, so the log and agent see it
         h.log("exec_timed", request_id=req.request_id, status=res.status, steps=res.steps,
               first_step=res.info["first_step"], last_step=res.info["last_step"], info=res.info)
+        if getattr(guard, "align", None) is not None:
+            from .reham import switch_safe              # v9 F8: the buffered records, after exec_timed
+            switch_safe(h, self._log_f8, req, guard, res.info["first_step"], res.status)
         if res.status not in ("done", "dropped"):
             self.defect(req, resp, res)            # before carving: the map version tells whether the scene moved
         if res.status == "done":
@@ -323,6 +503,53 @@ class TraceMotion:
                   body=res.info["contact_body"], source=res.info["contact_localization"], points=len(patch))
         h._rec("on_map", "move:" + tag)
         return res
+
+    def _log_f8(self, req, guard, first, status):
+        """v9 F8 zone_guard_align (PLAN step 2 events, 1.7): StepGuard's buffered records of one certified execution,
+        logged after its exec_timed (also when run_timed raised): v9_f8_relief (decision relieved, v8_would_stop true)
+        and v9_f8_zone_stop (stopped) per record, joined by at_step = first_step + k (the harness step whose measured
+        state was checked: HDF5 row at_step - 1), then v9_f8_zone_summary (info) when the execution had an in-zone
+        step. m rounded to 1e-5. Robot model, the certified plan and the snapshot's observed geometry only."""
+        from .reham import _m5, switch_log
+        h = self.h
+        while guard.f8_events:
+            r = guard.f8_events.pop(0)
+            kind = r["kind"]
+            fields = {"request_id": req.request_id, "first_step": first,
+                      "at_step": None if first is None else first + r["k"], "k": r["k"], "k1": r["k1"],
+                      "check": r["check"], "zone": r["zone"], "clearance": _m5(r["clearance"]),
+                      "need_v8": _m5(r["need_v8"]), "need": _m5(r["need"]), "zone_need": _m5(r["zone_need"]),
+                      "plan_clearance": _m5(r["plan_clearance"]), "plan_index": r["plan_index"],
+                      "bound": bool(r["bound"]), "anchor_c": _m5(r["anchor_c"]),
+                      "anchor_clamped": bool(r["anchor_clamped"]), "plan_ahead": bool(r["plan_ahead"])}
+            if kind == "zone_stop":
+                switch_log(h, "v9_f8_zone_stop", decision="stopped", **fields, allowance=_m5(r["allowance"]))
+            else:
+                switch_log(h, "v9_f8_relief", decision="relieved", v8_would_stop=True, **fields)
+        st = guard.f8_stats
+        if st["zone_steps"] > 0:
+            switch_log(h, "v9_f8_zone_summary", decision="info", request_id=req.request_id, first_step=first,
+                       status=status, zone_steps=st["zone_steps"], relieved_steps=st["relieved_steps"],
+                       bound_binds=st["bound_binds"], min_margin_f8_m=_m5(st["min_margin_f8_m"]),
+                       min_margin_v8_m=_m5(st["min_margin_v8_m"]), max_deficit_m=_m5(st["max_deficit_m"]))
+
+    def _f8_plan_log(self, req, resp, arm):
+        """v9 F8 (PLAN step 2 events), after trace_result: v9_f8_look_rule (relabelled) when the held-entity exclusion
+        changed look_rule's answer (resp.stats["look_rule_f8"]); v9_f8_arm_end_floor (relieved, v8_would_stop true)
+        when >= 1 arm-check call of the request passed only thanks to F8.3 (calls = relieved calls, v8_at_t = v8's
+        refusal per relieved call, out_of_map_kept = samples D21 kept on v8's rule over the request's calls)."""
+        from .reham import switch_log
+        h = self.h
+        lr = (resp.stats or {}).get("look_rule_f8")
+        if lr:
+            switch_log(h, "v9_f8_look_rule", decision="relabelled", id=req.request_id, mode=req.mode,
+                       held=lr["held"], v8_entity=lr["v8_entity"], v8_term=lr["v8_term"], entity=lr["entity"],
+                       result=lr["result"])
+        st = getattr(arm, "f8_stats", None)
+        if st and st["relieved"]:
+            switch_log(h, "v9_f8_arm_end_floor", decision="relieved", v8_would_stop=True, id=req.request_id,
+                       mode=req.mode, calls=st["relieved"], result=resp.result,
+                       v8_at_t=[round(float(x), 6) for x in st["v8_at_t"]], out_of_map_kept=st["out_of_map_kept"])
 
     @staticmethod
     def _contact_entity(req, resp, snap):
@@ -551,8 +778,13 @@ class TraceMotion:
             path = np.array([q0, goals[0]])
         Q = densify(path, 0.03)
         Rq, pq = h.rm.site_pose(h.rm.full_q(Q, finger))
-        e = pairs[int(np.argmin([np.abs(Q[-1] - g).max() for g in goals]))][0]
-        e.q_path, e.p_path, e.R_path = Q, pq, Rq
+        d = [np.abs(Q[-1] - g).max() for g in goals]
+        if config.on("trace_search"):     # every end whose posture is as close to the path's end as the nearest one's
+            chosen = [e for (e, _), di in zip(pairs, d) if di <= min(d) + 1e-6]
+        else:
+            chosen = [pairs[int(np.argmin(d))][0]]
+        for e in chosen:
+            e.q_path, e.p_path, e.R_path = Q, pq, Rq
 
     @staticmethod
     def clear_seeds(ends):

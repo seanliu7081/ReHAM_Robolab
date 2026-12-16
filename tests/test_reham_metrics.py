@@ -1296,3 +1296,473 @@ def test_rev65_f2_paired_stat_takes_each_pair_from_its_own_run(tmp_path, monkeyp
     meta_file = tmp_path / "m.json"
     meta_file.write_text("{}")
     assert vm.f2_paired_stat([runs["c0"]], [meta_file], control, treatment, "key") is None   # a metrics.json source
+
+
+# ============================================================================== v9 chassis (Route B PLAN 4.2 / 4.3)
+LIM = np.array([[-1.0, 1.0]] * 7)   # synthetic joint limits: margin = 1 - |q|
+
+
+def f7seg(first, last, skill="move_relative", reason="arrived"):
+    return {"event": "v9_f7_segment", "step": last, "decision": "info", "skill": skill, "seg_first_step": first,
+            "seg_last_step": last, "actions": last - first + 1, "ok": reason == "arrived", "reason": reason}
+
+
+def f7ev(name, step, **kw):
+    decision = {"v9_f7_allowed": "allowed", "v9_f7_scaled": "scaled", "v9_f7_brake_scaled": "scaled",
+                "v9_f7_stopped": "stopped", "v9_f7_escalated": "escalated"}.get(name, "info")
+    return {"event": name, "step": step, "decision": kw.pop("decision", decision), **kw}
+
+
+def exec_timed(rid, first, last, status, **info):
+    return {"event": "exec_timed", "step": last, "request_id": rid, "status": status, "steps": last - first + 1,
+            "first_step": first, "last_step": last, "info": {"first_step": first, "last_step": last, **info}}
+
+
+def q7_at(j=None, value=0.0):
+    q = np.zeros(7)
+    if j is not None:
+        q[j - 1] = value
+    return q
+
+
+def test_chassis_constants_match_the_build():
+    from reham_robolab.config import SelfCollisionEscapeParams
+    from reham_robolab.levels import ZONE
+    p = SelfCollisionEscapeParams()
+    assert (vm.CH_BAND_M, vm.CH_ZONE_M, vm.CH_EPS_M) == (p.band_m, p.zone_m, p.eps_m)
+    assert (p.fine_slack_m, p.fine_spacing_m) == (0.0045, 0.003)  # = fine_distance's defaults (the calibrated sampler)
+    assert vm.CH_ZONE_SITE_M == ZONE
+
+
+def test_hdf5_q9_follows_the_index_rule():
+    rm = vm.robot_model()
+    joints = np.zeros((4, 13))
+    joints[:, 0] = [0.1, 0.2, 0.3, 0.4]
+    joints[:, 7] = [0.0, 0.3, 0.9, -0.1]          # finger_joint is clipped to [0, theta_max]
+    init = np.zeros(13)
+    init[0], init[7] = -0.5, 0.2
+    q9 = vm.hdf5_q9(joints, init)
+    assert q9.shape == (5, 9) and q9[0, 0] == -0.5 and list(q9[1:, 0]) == [0.1, 0.2, 0.3, 0.4]
+    for s, th in enumerate([0.2, 0.0, 0.3, rm.theta_max, 0.0]):
+        f = rm.f_eff_from_theta(th)
+        assert q9[s, 7] == pytest.approx(f) and q9[s, 8] == pytest.approx(-f)
+    assert list(vm.hdf5_q9(joints)[0, :1]) == [0.1]   # no initial_state: row 0 stands in
+
+
+def test_exec_stop_step_uses_the_brake_rule():
+    assert vm.exec_stop_step(exec_timed("a", 10, 15, "guard_stop", stop_q=[0.0] * 9, step=3)) == 12
+    assert vm.exec_stop_step(exec_timed("a", 10, 15, "done")) == 15
+    assert vm.exec_stop_step(exec_timed("a", 10, 15, "grip_lost")) == 15
+
+
+def test_self_collision_pe1_chains_escalations_and_band_starts():
+    """G3a: members at one step form a chain (a 0-action no_path end in between does not break it); a chain of >= 2 is
+    a deadlock when a member is blind (no v9_f7_stopped since the previous end) or the robot never moves again."""
+    mr = dict(skill="move_relative", gripper=None)
+    events = [
+        seg_start(90, **mr), seg_end(100, 10, "robot_self_collision", **mr),          # a moving refusal: no member
+        seg_start(100, **mr), seg_end(100, 0, "robot_self_collision", **mr),          # blind member
+        {"event": "v3_request", "step": 100},
+        seg_end(100, 0, "no_path", "move_to_pose", None, "transit"),                  # 0-action non-member
+        seg_end(100, 0, "robot_self_collision", **mr),                                # blind member: chain of 2
+        seg_end(130, 30, "arrived", **mr), {"event": "v3_request", "step": 130},
+        f7ev("v9_f7_stopped", 200, actions=0, kind="preview_enter_zone"),
+        seg_end(200, 0, "robot_self_collision", **mr),
+        f7ev("v9_f7_escalated", 200, candidate=0, profile="contact", remaining=1, self_stop="worse_than_coast"),
+        f7ev("v9_f7_stopped", 200, actions=0, kind="worse_than_coast"),
+        seg_end(200, 0, "robot_self_collision", self_escalated_reason="no_path", **mr),
+        seg_end(240, 40, "arrived", **mr),                                            # moves again: no deadlock
+        f7ev("v9_f7_stopped", 300, actions=0, kind="hold_worse"), seg_end(300, 0, "robot_self_collision", **mr),
+        f7ev("v9_f7_stopped", 300, actions=0, kind="hold_worse"), seg_end(300, 0, "robot_self_collision", **mr),
+    ]
+    d12 = np.full(301, 0.02)
+    d12[100:130] = 0.003
+    out = vm.self_collision_metrics(events, d12, np.full(301, 0.03), f7_on=False, episode_step=300)
+    assert (out["zero_action_self_refusals"], out["blind_refusals"]) == (6, 2)
+    assert [(c["step"], c["members"], c["blind"], c["never_moves_again"], c["deadlock"]) for c in out["chains"]] == [
+        (100, 2, True, False, True), (200, 2, False, False, False), (300, 2, False, True, True)]
+    assert out["deadlock_incidents"] == 2
+    esc = out["escalations"]
+    assert len(esc) == 1 and (esc[0]["end_step"], esc[0]["final_reason"], esc[0]["self_escalated_reason"]) == (
+        200, "robot_self_collision", "no_path")
+    assert out["band_starts"] == [{"step": 100, "d12_m": 0.003, "escape_step": 130, "steps": 30, "calls": 1,
+                                   "escaped": True}]
+
+
+def test_f7_step_class_of_every_pre_step_event():
+    def one(*evs):
+        return vm.f7_step_class(list(evs))
+    assert one() == ("preview_miss", "unlogged")                                    # 'clear' is not logged
+    assert one(f7ev("v9_f7_scaled", 5, scale=0.5)) == ("preview_miss", "scaled")
+    assert one(f7ev("v9_f7_allowed", 5, kind="coast")) == ("coast", "coast")
+    for kind in ("momentum", "momentum_band", "better_than_coast"):
+        assert one(f7ev("v9_f7_allowed", 5, kind=kind)) == ("momentum", kind)
+    assert one(f7ev("v9_f7_allowed", 5, kind="in_zone_ok", d_pred=0.0049, d_zero=0.00495)) == (
+        "momentum", "in_zone_ok:coast_clause")
+    assert one(f7ev("v9_f7_allowed", 5, kind="in_zone_ok", d_pred=0.0047, d_zero=0.0049)) == (
+        "preview_miss", "in_zone_ok:entry_clause")
+    assert one(f7ev("v9_f7_allowed", 5, kind="measured_in_band")) == ("preview_miss", "unlogged")  # post-step only
+    assert one(f7ev("v9_f7_brake_scaled", 5, kind="momentum", d_alpha=0.005, d_plain=0.0049)) == (
+        "momentum", "brake_scaled:momentum")
+    assert one(f7ev("v9_f7_brake_scaled", 5, kind="scaled", hand_scale=0.5)) == ("preview_miss", "brake_scaled:scaled")
+    assert one(f7ev("v9_f7_allowed", 5, kind="coast"), f7ev("v9_f7_brake_scaled", 5, kind="clear")) == (
+        "preview_miss", "brake_scaled:clear")
+    assert one(f7ev("v9_f7_segment_start", 5, decision="allowed", verdict="moving")) == (
+        "preview_miss", "segment_start:moving")
+
+
+def test_self_collision_drops_fine_touches_and_d35():
+    """G3b drops classed by F7's pre-step event at the entry step; G3c fine minimum and touches; D35 rows."""
+    n = 80
+    d12, fine = np.full(n, 0.02), np.full(n, 0.03)
+    d12[10], d12[11:16], d12[16:20] = 0.010, [0.009, 0.008, 0.007, 0.006, 0.005], 0.0035   # run A: entry at p = 15
+    d12[20], d12[21:26], d12[26:30] = 0.010, 0.006, 0.0035                                  # run B: entry at 25
+    d12[30], d12[31:36], d12[36:41] = 0.010, 0.006, 0.0035                                  # run C: entry at 35
+    d12[41:56] = 0.005                                                  # run D (rows 50..55): inside the zone
+    fine[50:56] = [0.002, 0.0009, 0.00005, 0.0002, 0.00008, 0.0004]
+    events = [{"event": "harness_version", "step": 0, "v9_flags": ["F7"]},
+              f7ev("v9_f7_allowed", 15, kind="momentum"), f7seg(11, 20),
+              f7seg(21, 30),                                               # entry not logged: 'clear'
+              f7ev("v9_f7_scaled", 35, scale=0.5), f7seg(31, 40),
+              f7ev("v9_f7_allowed", 52, kind="coast", d_now=0.005),
+              f7ev("v9_f7_allowed", 54, kind="in_zone_ok", d_pred=0.004, d_zero=0.0049, d_now=0.005), f7seg(51, 55)]
+    out = vm.self_collision_metrics(events, d12, fine)
+    assert out["f7_on"] and out["contact_runs"] == 4 and out["contact_steps"] == 35
+    assert [(d["first"], d["class"], [x["step"] for x in d["entries"]]) for d in out["drop_rows"]] == [
+        (11, "momentum", [15]), (21, "preview_miss", [25]), (31, "preview_miss", [35])]
+    assert (out["drops"], out["preview_miss_drops"], out["drops_by_class"]) == (3, 2, {"momentum": 1,
+                                                                                       "preview_miss": 2})
+    assert (out["fine_min_m"], out["fine_min_step"], out["fine_touch_steps"]) == (0.00005, 52, 2)
+    assert out["fine_touch_allowed_non_coast"] == 1                       # 52 is a coast step, 54 in_zone_ok entry
+    assert [(r["step"], r["kind"]) for r in out["fine_low_rows"]] == [(51, "unlogged"), (53, "unlogged")]
+    assert [(w["first"], w["min_step"]) for w in out["in_zone_worsening"]] == [(51, 52)]   # 2 mm -> 0.05 mm
+    assert out["logged_d_now_checked"] == 2 and out["logged_d_now_max_err_m"] == pytest.approx(0.0)
+    fine2 = fine.copy()
+    fine2[50:56] = [0.003, 0.0025, 0.0023, 0.0025, 0.0024, 0.0028]         # at most 0.7 mm below its 3 mm start
+    assert vm.self_collision_metrics(events, d12, fine2)["in_zone_worsening"] == []
+    ctl = vm.self_collision_metrics([seg_end(20, 10, "arrived", "move_relative", None)], d12, fine)
+    assert (ctl["f7_on"], ctl["drops_by_class"], ctl["fine_touch_allowed_non_coast"]) == (False, {"no_f7": 1}, None)
+
+
+def test_self_collision_d40_entry_reading():
+    """D40: D35 in both readings. Entry reading = steps of a run that starts inside the zone (d12 < 5.5 mm) whose fine
+    ends more than 0.3 mm below the run's entry fine while decreasing; the literal list is unchanged."""
+    n = 80
+    d12, fine = np.full(n, 0.02), np.full(n, 0.03)
+    d12[41:56] = 0.005                                                  # run D (rows 50..55): inside the zone
+    fine[50:56] = [0.003, 0.0025, 0.0023, 0.0025, 0.0024, 0.0028]       # entry 3 mm; never below 0.3 mm
+    d12[60], d12[61:70] = 0.010, 0.008                                  # run E starts outside the zone
+    fine[60:70] = np.linspace(0.03, 0.0002, 10)                         # 30 mm -> 0.2 mm, decreasing
+    events = [{"event": "harness_version", "step": 0, "v9_flags": ["F7"]},
+              f7ev("v9_f7_allowed", 52, kind="coast", d_now=0.005), f7seg(51, 55), f7seg(61, 69)]
+    out = vm.self_collision_metrics(events, d12, fine)
+    assert [(r["step"], r["first"], r["fine_entry_m"], r["fine_after_m"], r["kind"])
+            for r in out["fine_entry_low_rows"]] == [(50, 51, 0.003, 0.0025, "unlogged"),
+                                                     (51, 51, 0.003, 0.0023, "unlogged"),
+                                                     (53, 51, 0.003, 0.0024, "unlogged")]
+    assert out["fine_entry_low_decreasing"] == 3                       # run E is outside the zone at entry
+    assert [r["step"] for r in out["fine_low_rows"]] == [68]           # literal: only run E's last step (< 0.3 mm)
+    assert out["fine_low_decreasing"] == 1
+    ctl = vm.self_collision_metrics([seg_end(55, 5, "arrived", "move_relative", None)], d12, fine)
+    assert (ctl["fine_entry_low_decreasing"], [r["kind"] for r in ctl["fine_entry_low_rows"]]) == (
+        3, ["no_f7"] * 3)
+
+
+def test_self_collision_transit_band_reports():
+    d12 = np.full(40, 0.02)
+    d12[12:14] = 0.003
+    events = [exec_timed("t", 10, 20, "done"), exec_timed("u", 21, 30, "done"),
+              {"event": "v9_f7_transit", "step": 30, "decision": "info", "measured_end_d": 0.0035},
+              f7ev("v9_f7_stopped", 31, kind="entered_band", actions=3)]
+    out = vm.self_collision_metrics(events, d12, np.full(40, 0.03), f7_on=True)
+    assert [(r["request_id"], r["min_step"]) for r in out["transit_band_rows"]] == [("t", 12)]
+    assert (out["f7_transit_end_below_band"], out["entered_band_stops"], out["transit_end_below_band_hdf5"]) == (1, 1, 0)
+
+
+def test_pinned_start_outcomes_hdf5_view():
+    """G4a on the HDF5 view (F9 off): m0 = min(margin(T.q[0]), margin(q_init)); (i) k=1 joint_limit stops whose binding
+    joint is pinned; (ii) pinned starts ending != done within 5 checks, plus v9_f9_start_stop grace_expired."""
+    q9 = np.zeros((80, 9))
+    q9[10, 5] = 0.995                                                       # q_init of 'a': J6 pinned (5 mrad)
+    plans = {"b": {"q0": q7_at(2, -0.996)}, "c": {"q0": q7_at(4, 0.997)}, "d": {"q0": q7_at(1, 0.999)},
+             "e": {"q0": np.zeros(7)}}
+    events = [exec_timed("a", 11, 14, "guard_stop", group="joint_limit", step=1, stop_q=list(q7_at(6, 0.996)) + [0, 0]),
+              exec_timed("b", 21, 30, "done"),
+              exec_timed("c", 41, 47, "tube_exit", stop_q=[0.0] * 9, step=4),             # stop 44: 4 checks
+              exec_timed("d", 51, 60, "guard_stop", group="arm", stop_q=[0.0] * 9, step=7),  # stop 57: 7 checks
+              exec_timed("e", 61, 64, "guard_stop", group="joint_limit", step=1,
+                         stop_q=list(q7_at(3, 0.998)) + [0, 0]),                          # J3 binds, not pinned
+              {"event": "v9_f9_start_stop", "step": 70, "request_id": "f", "reason": "grace_expired", "k1": 5},
+              {"event": "v9_f9_start_stop", "step": 14, "request_id": "a", "reason": "grace_expired", "k1": 1},
+              {"event": "v9_f9_start_stop", "step": 75, "request_id": "g", "reason": "self_clearance", "k1": 1}]
+    out = vm.pinned_start_outcomes(events, q9, plans, LIM, f9_on=False)
+    assert (out["executions"], out["pinned_starts"], out["plans_missing"]) == (5, 4, 1)
+    assert (out["k1_joint_limit_stops"], out["k1_pinned_stops"]) == (2, 1)
+    assert [(r["request_id"], r["joint"], r["binding_pinned"]) for r in out["k1_rows"]] == [("a", 6, True),
+                                                                                           ("e", 3, False)]
+    assert [r["request_id"] for r in out["outcome_rows"]] == ["a", "c", "f"] and out["outcomes"] == 3
+    assert out["outcomes_by_status"] == {"guard_stop": 1, "tube_exit": 1, "grace_expired": 1}
+    assert out["grace_expired"] == 2 and [r["request_id"] for r in out["f9_self_clearance_start_stops"]] == ["g"]
+
+
+def test_pinned_start_outcomes_f9_counter_n():
+    """F9's start stops carry the check counter `n` (PLAN 1.3, the built StepGuard; live/f8f9_tooling_check): the
+    v9_f9_start_stop rows of pinned_start_outcomes (grace_expired outcomes of an uncounted request, self_clearance
+    listings) keep `k1` (None with the built code) and add `n` (new key); counts unchanged."""
+    events = [{"event": "v9_f9_start_stop", "step": 70, "request_id": "f", "reason": "grace_expired", "n": 5,
+               "decision": "stopped", "joint": 5},
+              {"event": "v9_f9_start_stop", "step": 75, "request_id": "g", "reason": "self_clearance", "n": 2,
+               "decision": "stopped", "joint": 6}]
+    out = vm.pinned_start_outcomes(events, np.zeros((80, 9)), {}, LIM, f9_on=True)
+    assert out["outcomes"] == 1 and out["grace_expired"] == 1
+    (row,) = out["outcome_rows"]
+    assert (row["request_id"], row["n"], row["k1"], row["status"], row["joint"]) == ("f", 5, None, "grace_expired", 5)
+    (sc,) = out["f9_self_clearance_start_stops"]
+    assert (sc["request_id"], sc["n"], sc["k1"]) == ("g", 2, None)
+
+
+def test_wrist_pin_metrics():
+    """F9 test 21 (F9_DESIGN): on synthetic events the generalised incident clustering (contact plus transit stops,
+    J5-J7, gap 30, >= 3) and the k=1 pinned-start counter (F9 fields and the HDF5 fallback) match the hand count, and
+    j5_metrics' output is unchanged."""
+    mr = dict(skill="move_relative", gripper=None)
+
+    def jl(step, joint, n=1):
+        return seg_end(step, n, "joint_limit", joint=joint, **mr)
+
+    def transit_jl(rid, stop, joint, **info):
+        return exec_timed(rid, stop - 1, stop + 3, "guard_stop", group="joint_limit", step=2,
+                          stop_q=list(q7_at(joint, 0.999)) + [0, 0], **info)
+    events = [jl(100, 5), jl(110, 5, 0), jl(125, 5), transit_jl("t1", 150, 5),   # J5: 4 stops, gaps <= 30
+              transit_jl("t2", 300, 6), transit_jl("t3", 320, 6), jl(400, 6),   # J6: 2 + 1
+              jl(500, 7), jl(520, 7), jl(545, 7),                               # J7: 3
+              jl(700, 5), jl(731, 5),                                           # J5: gap 31 splits
+              exec_timed("t4", 800, 805, "guard_stop", group="joint_limit", step=2,
+                         stop_q=list(q7_at(2, 0.999)) + [0, 0])]               # J2: not a wrist stop
+    events.sort(key=lambda e: e["step"])
+    q9 = np.zeros((900, 9))
+    q9[99:101, 4] = 0.999                                    # J5 at its upper limit before and after step 100
+    actions = np.zeros((900, 8))
+    actions[99, 4] = 0.990                                   # the command stood 9 mrad inward
+    out = vm.wrist_pin_metrics(events, q9, actions, LIM, f9_on=False)
+    assert [(r["joint"], r["first"], r["last"], r["stops"], r["deadlock"]) for r in out["incidents"]] == [
+        (5, 100, 150, 4, True), (5, 700, 700, 1, False), (5, 731, 731, 1, False),
+        (6, 300, 320, 2, False), (6, 400, 400, 1, False), (7, 500, 545, 3, True)]
+    assert out["deadlocks_by_joint"] == {"5": 1, "6": 0, "7": 1}
+    assert (out["j5_j6_deadlocks"], out["j7_deadlocks"], out["stops"]) == (1, 1, 12)
+    assert out["stops_by_source"] == {"contact": 9, "transit": 3} and out["incidents"][3]["transit_only"]
+    first = out["stop_rows"][0]
+    assert first["step"] == 100 and first["evidence"] == {"applied_inward_mrad": 9.0, "gain_mrad": 0.0, "load": True}
+    assert out["incidents"][0]["load_evidence"] == 1
+    # j5_metrics unchanged: contact J5 ends only (100, 110, 125 | 700 | 731), joint_limit ends of every joint
+    legacy = vm.j5_metrics(events)
+    assert legacy == {"joint_limit_stops": 9, "by_joint": {"5": 5, "6": 1, "7": 3}, "j5_stops": 5, "incidents": 3,
+                      "multi_stop_incidents": 1, "deadlock_incidents": 1, "incident_sizes": [3, 1, 1],
+                      "incident_steps": [[100, 125], [700, 700], [731, 731]]}
+    assert out["legacy_j5_deadlocks"] == 1
+    # the k = 1 pinned-start counter: F9 fields when F9 is on, the HDF5 view otherwise (one each by hand)
+    k1 = [exec_timed("p", 11, 14, "guard_stop", group="joint_limit", step=1, stop_q=list(q7_at(6, 0.996)) + [0, 0])]
+    q9k = np.zeros((20, 9))
+    q9k[10, 5] = 0.995
+    assert vm.pinned_start_outcomes(k1, q9k, {}, LIM, f9_on=False)["k1_pinned_stops"] == 1
+    assert vm.pinned_start_outcomes(k1, np.zeros((20, 9)), {}, LIM, f9_on=False)["k1_pinned_stops"] == 0
+    f9 = [exec_timed("p", 11, 14, "guard_stop", group="joint_limit", step=1, joint=6, start_margin_rad=0.004,
+                     pinned_start=True, stop_q=[0.0] * 9),
+          exec_timed("q", 21, 24, "guard_stop", group="joint_limit", step=1, joint=6, start_margin_rad=0.02,
+                     pinned_start=False, stop_q=list(q7_at(6, 0.999)) + [0, 0])]
+    res = vm.pinned_start_outcomes(f9, np.zeros((30, 9)), {}, LIM, f9_on=True)
+    assert [(r["joint"], r["binding_pinned"], r["source"]) for r in res["k1_rows"]] == [(6, True, "f9"),
+                                                                                       (6, False, "f9")]
+    assert res["k1_pinned_stops"] == 1 and res["f9_field_disagreements"] == 1   # 'p': the HDF5 view saw no pin
+
+
+def test_zone_stop_metrics_census_rules_grace_and_f8():
+    def stop(rid, first, last, group="payload", q=(0.5, 0.0, 0.2)):
+        return exec_timed(rid, first, last, "guard_stop", group=group, stop_q=list(q) + [0.0] * 6, step=2,
+                          clearance=0.001, need=0.002)
+
+    def defect(rid, step, explanation="geometry_disagreement"):
+        return {"event": "guard_defect", "step": step, "request_id": rid, "kind": "guard_stop",
+                "explanation": explanation}
+    far, near = np.array([0.9, 0.0, 0.2]), np.array([0.5, 0.0, 0.23])
+    plans = {"z1": {"p0": near, "p1": far}, "z2": {"p0": far, "p1": far}, "z3": {"p0": far, "p1": near},
+             "z4": {"p0": near, "p1": far}, "z5": {"p0": near, "p1": near}}
+    events = [{"event": "v9_f9_start_relief", "step": 10, "request_id": "z1", "decision": "allowed"},
+              stop("z1", 10, 16), defect("z1", 16),                     # near start, stop 13: 4 checks -> PE-12 grace
+              stop("z2", 20, 30), defect("z2", 30),                     # far from both ends
+              stop("z3", 40, 50), defect("z3", 50, "tracking"),         # near the end, not geometry
+              stop("z4", 60, 70), defect("z4", 70),                     # zone stop
+              stop("z5", 80, 84, group="joint_limit"),                  # joint limit: not a zone stop
+              exec_timed("z6", 90, 99, "done"),
+              {"event": "v9_f8_relief", "step": 5, "decision": "relieved", "request_id": "x", "anchor_c": 0.002},
+              {"event": "v9_f8_relief", "step": 6, "decision": "relieved", "request_id": "y", "anchor_c": -0.001},
+              {"event": "v9_f8_relief", "step": 7, "decision": "relieved", "request_id": "w", "anchor_c": None},
+              {"event": "v9_f8_zone_stop", "step": 70, "decision": "stopped", "request_id": "z4"}]
+    out = vm.zone_stop_metrics(events, plans, site_fn=lambda q7: np.asarray(q7[:3], float))
+    assert (out["exec_timed"], out["guard_stops"], out["geometry_disagreement"]) == (6, 4, 3)
+    assert (out["zone_stops_with_grace"], out["grace_rows"], out["zone_stops"]) == (2, 1, 1)
+    assert out["rate"] == pytest.approx(1 / 6) and out["rate_with_grace"] == pytest.approx(2 / 6)
+    assert [(r["request_id"], r["near_start"], r["pe12_grace"]) for r in out["rows"]] == [("z1", True, True),
+                                                                                          ("z4", True, False)]
+    assert (out["f8_on"], out["f8_relief"], out["f8_zone_stop"], out["zone_stops_without_f8_event"]) == (True, 3, 1, 1)
+    assert (out["f8_relief_c_pos"], out["f8_relief_c_nonpos"], out["f8_relief_c_unknown"]) == (1, 1, 1)
+    assert [r["request_id"] for r in out["f8_relief_c_pos_rows"]] == ["x"]
+    assert vm.zone_stop_metrics(events[1:3], {})["unclassified"] == 1          # no archived plan: not classified
+
+
+def test_zone_stop_metrics_uses_the_grip_site_fk():
+    rm = vm.robot_model()
+    q = np.array([0.0, -0.3, 0.0, -2.2, 0.0, 2.0, 0.8])
+    site = rm.site_pose(rm.full_q(q[None]))[1][0]
+    plans = {"r": {"p0": site + [0.0, 0.0, 0.049], "p1": site + [0.3, 0.0, 0.0]}}
+    events = [exec_timed("r", 10, 15, "guard_stop", group="arm", stop_q=list(q) + [0, 0], step=2),
+              {"event": "guard_defect", "step": 15, "request_id": "r", "kind": "guard_stop",
+               "explanation": "geometry_disagreement"}]
+    assert vm.zone_stop_metrics(events, plans)["zone_stops"] == 1
+    plans["r"]["p0"] = site + [0.0, 0.0, 0.051]
+    assert vm.zone_stop_metrics(events, plans)["zone_stops"] == 0
+
+
+def test_trace_refusal_rates():
+    def rq(i, mode, **kw):
+        return {"event": "trace_request", "step": 1, "id": i, "mode": mode, **kw}
+
+    def rs(i, result):
+        return {"event": "trace_result", "step": 1, "id": i, "result": result}
+    events = [rq("a", "straight"), rs("a", "certified"), rq("b", "straight"), rs("b", "no_path"),
+              rq("c", "trace"), rs("c", "not_certifiable"), rq("d", "v0"), rs("d", "certified"),
+              rq("e", "trace", tier=2), rs("e", "certified"), rq("f", "straight"),
+              {"event": "v9_f8_look_rule", "step": 2, "decision": "relabelled"},
+              {"event": "v9_f7_trace", "step": 3, "decision": "stopped", "refused": 2, "result": "no_path"},
+              {"event": "v9_f7_trace", "step": 4, "decision": "escalated", "refused": 1, "result": "certified",
+               "rerouted": True},
+              {"event": "v9_f8_arm_end_floor", "step": 5, "decision": "relieved", "out_of_map_kept": True},
+              {"event": "v9_f8_arm_end_floor", "step": 6, "decision": "relieved", "out_of_map_kept": False}]
+    out = vm.trace_refusal_rates(events)
+    assert out["straight"] == {"requests": 2, "certified": 1, "U": 0.5, "results": {"certified": 1, "no_path": 1}}
+    assert out["trace"] == {"requests": 2, "certified": 1, "U": 0.5,
+                            "results": {"not_certifiable": 1, "certified": 1}}
+    assert (out["tier2_excluded"], out["unpaired"], out["f8_look_rule"]) == (1, 1, 1)
+    assert (out["f7_trace_refused_uncertified"], out["f7_trace_rerouted"]) == (1, 1)
+    assert (out["f8_arm_end_floor_outside_map"], out["f8_arm_end_floor_inside_map"]) == (1, 1)
+
+
+def test_chassis_events_count_any_switch_event_by_decision():
+    events = [f7ev("v9_f7_allowed", 1, kind="coast"), f7ev("v9_f7_allowed", 2, kind="momentum"),
+              f7ev("v9_f7_brake_scaled", 3, kind="momentum"), {"event": "v9_f9_new_thing", "step": 4},
+              {"event": "v9_switch_log_error", "step": 5, "name": "x", "error": "boom"},
+              {"event": "v9_f5_release", "step": 6, "decision": "relieved"}, {"event": "exec_timed", "step": 7}]
+    assert vm.chassis_events(events) == {"v9_f7_allowed": {"allowed": 2}, "v9_f7_brake_scaled": {"scaled": 1},
+                                         "v9_f9_new_thing": {"None": 1}, "v9_switch_log_error": {"None": 1}}
+    assert vm.chassis_flags(events) == {"F7": True, "F8": False, "F9": True}
+    assert vm.chassis_flags([{"event": "harness_version", "step": 0, "v9_flags": ["F8"]}])["F8"] is True
+
+
+def _carry_scene(n=60, a_row=10, b_row=40, slip=0.0, spin=0.0, finger=0.3, pivot=False):
+    """EE pose rows and an object held 10 cm below the EE origin from a_row to b_row: the EE translates 2 mm per row
+    along x and turns about z (0.01 rad per row); slip / spin add a drift of the object in the EE frame (m / rad at
+    b_row); pivot: the EE origin stays and only turns (0.02 rad per row)."""
+    ee_p, yaw = np.zeros((n, 3)), np.zeros(n)
+    for r in range(n):
+        k = min(max(r - a_row, 0), b_row - a_row)
+        yaw[r] = (0.02 if pivot else 0.01) * k
+        ee_p[r] = [0.4 + (0.0 if pivot else 0.002 * k), 0.0, 0.3]
+    ee_q = np.c_[np.cos(yaw / 2), np.zeros(n), np.zeros(n), np.sin(yaw / 2)]
+    R = vm.quat_wxyz_to_mats(ee_q)
+    pose = np.zeros((n, 7))
+    for r in range(n):
+        frac = min(max(r - a_row, 0), b_row - a_row) / (b_row - a_row)
+        local = np.array([0.1 if pivot else 0.0, slip * frac, -0.1])
+        pose[r, :3] = ee_p[r] + R[r] @ local
+        oyaw = yaw[r] + spin * frac
+        pose[r, 3:] = [np.cos(oyaw / 2), 0, 0, np.sin(oyaw / 2)]
+    return pose, ee_p, ee_q, np.full(n, finger)
+
+
+def test_hdf5_carried_tests_each_condition():
+    a, s = 11, 41                                                     # official steps: rows 10 .. 40
+    assert vm.hdf5_carried(*_carry_scene(), a, s)["carried"] is True
+    assert vm.hdf5_carried(*_carry_scene(slip=0.015), a, s)["reason"] == "position"
+    assert vm.hdf5_carried(*_carry_scene(slip=0.009), a, s)["carried"] is True
+    assert vm.hdf5_carried(*_carry_scene(spin=0.2), a, s)["reason"] == "rotation"
+    pose, ee_p, ee_q, finger = _carry_scene()
+    finger[25] = 0.01
+    assert vm.hdf5_carried(pose, ee_p, ee_q, finger, a, s)["reason"] == "finger"
+    assert vm.hdf5_carried(pose, ee_p, ee_q, finger, a, 25)["carried"] is True            # row 25 outside [10, 23]
+    out = vm.hdf5_carried(*_carry_scene(pivot=True), a, s)                # carried by a turn about the EE origin
+    assert out["reason"] == "ee_share" and out["ee_disp_m"] == 0.0 and out["obj_disp_m"] > 0.05
+    assert vm.hdf5_carried(*_carry_scene(), 0, s)["reason"] == "rows_out_of_range"
+
+
+def test_carried_collisions_exclude_carried_target_bumps_and_report_gho_grasps():
+    """G6a (H): a target bump RoboLab's grab state missed (no grab logged: grip below its threshold, M-1) is excluded
+    when the HDF5 shows the hand carried it; H+ (report-only) also drops the GHO that started that carry."""
+    n = 400
+    pose, vel = _carry(n)                                           # mug moves over rows 165 .. 181 (steps 166 .. 182)
+    ee_p = pose[:, :3] + [0.0, 0.0, 0.1]
+    ee_q = np.tile([1.0, 0.0, 0.0, 0.0], (n, 1))
+    log = [log_event(150, "GRIPPER_HIT_OBJECT", "Gripper hit object: 'mug'"), _bump(182, "mug"),
+           log_event(300, "GRIPPER_HIT_OBJECT", "Gripper hit object: 'bowl'")]
+    targets = frozenset({"mug"})
+    col = vm.collision_metrics(log, targets=targets, motions={"mug": vm.motion_windows(pose, vel)})
+    assert (col["own_transport_excluded"], col["own_transport_filtered"]) == (0, 3)   # no grab logged
+    objects = {"mug": {"root_pose": pose, "root_velocity": vel}}
+    out = vm.carried_collisions(col, objects, ee_p, ee_q, np.full(n, 0.3), targets)
+    assert (out["carried_excluded"], out["own_transport_or_carried_filtered"]) == (1, 2)
+    assert (out["carried_grasp_excluded"], out["own_transport_or_carried_grasp_filtered"]) == (1, 1)
+    assert out["carried_events"][0]["motion_start"] == 166 and out["carried_grasp_events"][0]["step"] == 150
+    pushed = vm.carried_collisions(col, objects, np.tile([0.4, 0.0, 0.3], (n, 1)), ee_q, np.full(n, 0.3), targets)
+    assert (pushed["carried_excluded"], pushed["own_transport_or_carried_filtered"]) == (0, 3)   # hand did not move
+    gone = vm.carried_collisions(col, {}, ee_p, ee_q, np.full(n, 0.3), targets)
+    assert (gone["carried_unevaluated"], gone["own_transport_or_carried_filtered"]) == (1, 3)
+    e1, e2 = episode("WhiteMugInCenterOfTableTask"), episode("WhiteMugInCenterOfTableTask", ep=1)
+    e1["collisions"] = dict(col, **out)
+    e2["collisions"] = dict(col, **pushed)
+    tot = vm.summarize([e1, e2])["collisions"]
+    assert (tot["own_transport_or_carried_filtered"], tot["own_transport_or_carried_filtered_mean"]) == (5, 2.5)
+    assert tot["carried_excluded"] == 1 and [r["episode"] for r in tot["carried_events"]] == [0]
+    assert tot["own_transport_or_carried_grasp_filtered_mean"] == 2.0
+    assert vm.summarize([episode("A")])["collisions"]["own_transport_or_carried_filtered_mean"] is None
+
+
+def test_conditional_binomial_one_sided():
+    assert vm.conditional_binomial_one_sided(0, 10, 4, 10) == pytest.approx(1 / 16)
+    assert vm.conditional_binomial_one_sided(1, 10, 1, 10) == pytest.approx(3 / 4)
+    assert vm.conditional_binomial_one_sided(2, 100, 23, 302) == pytest.approx(
+        sum(__import__("math").comb(25, x) * (100 / 402) ** x * (302 / 402) ** (25 - x) for x in range(3)))
+    assert vm.conditional_binomial_one_sided(0, 10, 0, 10) == 1.0
+
+
+def _strip_new(obj):
+    """compare / run output minus the chassis keys: what a build without the chassis metrics writes."""
+    new = {"chassis", *vm.carried_totals([]).keys()}
+    if isinstance(obj, dict):
+        return {k: _strip_new(v) for k, v in obj.items() if k not in new}
+    if isinstance(obj, list):
+        return [_strip_new(v) for v in obj]
+    return obj
+
+
+def test_chassis_wiring_adds_new_keys_only(tmp_path):
+    t0, c0 = make_ot_run(tmp_path / "t0", 0), make_ot_run(tmp_path / "c0", 0, stop=190)
+    res = vm.run_metrics(t0, workers=1, trace_archive=False, audit=False)
+    ch = res["episodes"][0]["chassis"]
+    assert ch["errors"] == [] and ch["init_from_row0"] is True and ch["flags"] == {"F7": False, "F8": False,
+                                                                                  "F9": False}
+    assert res["totals"]["chassis"]["episodes"] == 1 and res["totals"]["chassis"]["errors"] == []
+    assert res["totals"]["chassis"]["self_collision"]["contact_runs"] == 2
+    off = vm.run_metrics(t0, workers=1, trace_archive=False, audit=False, chassis=False)
+    assert "chassis" not in off["episodes"][0] and off["totals"]["chassis"] is None
+    assert _strip_new(res) == _strip_new(off)
+    outs = {}
+    for name, extra in (("on", []), ("off", ["--no-chassis"])):
+        outs[name] = tmp_path / name
+        assert vm.main(["compare", "--control", str(c0), "--treatment", str(t0), "--workers", "1", "--no-trace-archive",
+                        "--no-audit", "--no-f2-paired", "--out", str(outs[name]), *extra]) == 0
+    on, off = (json.loads((outs[k] / "compare.json").read_text()) for k in ("on", "off"))
+    assert on["chassis"]["G5a"]["p_one_sided"] == 1.0 and off["chassis"] is None
+    assert set(on["chassis"]["G5a"]["control"]) == set(on["chassis"]["G5a"]["treatment"])
+    assert _strip_new(on) == _strip_new(off)
+    assert (outs["on"] / "compare.md").read_text() == (outs["off"] / "compare.md").read_text()
+    assert (outs["on"] / "chassis.md").read_text().startswith("# v9 chassis metrics")
+    assert not (outs["off"] / "chassis.md").exists()

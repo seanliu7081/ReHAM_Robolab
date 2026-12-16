@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import NamedTuple
 
 import numpy as np
 from scipy.linalg import expm
@@ -268,9 +269,10 @@ class DroidRobotModel:
             J[:, 3:, qi] = a
         return J
 
-    def points_world(self, q, groups=None):
-        """Collision sample points for configs q -> (N,M,3)."""
-        R, P = self.fk(q)
+    def points_world(self, q, groups=None, fk=None):
+        """Collision sample points for configs q -> (N,M,3). `fk` (v9 F7, DECISIONS D34): self.fk(q) when the caller
+        already has it (TRACE's arm check with F7 on shares one FK between these points and its self term)."""
+        R, P = self.fk(q) if fk is None else fk
         out = []
         for bi, pts in enumerate(self.points.local):
             if len(pts) == 0:
@@ -399,6 +401,53 @@ class DroidRobotModel:
         return np.array(keep)
 
 
+class SelfDistance(NamedTuple):
+    """Self clearance over DroidSelfCollisionCheck.pairs (v9 F7/F9 utilities; robot model + joint encoders only).
+
+    d is capped: d == min(true minimum, cap). pair is (ia, ib) as stored in DroidSelfCollisionCheck.pairs (indices of
+    rm.body_names), None iff d == cap. pa / pb are the witness samples (world frame) on bodies ia / ib (None with pair).
+    Compare fields, not whole tuples (pa / pb are arrays)."""
+    d: float
+    pair: tuple[int, int] | None
+    pa: np.ndarray | None
+    pb: np.ndarray | None
+
+
+class SelfClearance(NamedTuple):
+    """One state's self clearance from one FK (DroidSelfCollisionCheck.clearance): d12 == distance(q, cap), fine ==
+    fine_distance(q) and pairs == fine_pairs(q, window) (None when no window was asked)."""
+    d12: SelfDistance
+    fine: SelfDistance
+    pairs: list | None
+
+
+class _FineBody(NamedTuple):
+    pts: np.ndarray          # (n, 3) body-frame fine samples
+    tree: cKDTree
+    label: np.ndarray        # (n,) grid cluster of each sample
+    center: np.ndarray       # (m, 3) cluster centres (bounding-box centres), body frame
+    radius: np.ndarray       # (m,) max distance of a cluster's samples from its centre (+1e-9)
+    center_tree: cKDTree
+    radius_max: float
+
+
+def _grid_clusters(pts: np.ndarray, cell: float) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Group points by a cubic grid cell (deterministic, no RNG): per point its cluster label, per cluster the
+    bounding-box centre and the radius that encloses its points."""
+    keys = np.floor(pts / cell).astype(np.int64)
+    _, label = np.unique(keys, axis=0, return_inverse=True)
+    label = np.asarray(label).reshape(-1)
+    m = int(label.max()) + 1
+    lo = np.full((m, 3), np.inf)
+    hi = np.full((m, 3), -np.inf)
+    np.minimum.at(lo, label, pts)
+    np.maximum.at(hi, label, pts)
+    center = 0.5 * (lo + hi)
+    radius = np.zeros(m)
+    np.maximum.at(radius, label, np.linalg.norm(pts - center[label], axis=1))
+    return label, center, radius + 1e-9
+
+
 class DroidSelfCollisionCheck:
     """Fast robot-only self-collision detector across non-adjacent link/gripper meshes."""
 
@@ -472,6 +521,300 @@ class DroidSelfCollisionCheck:
             if d_min < 0.004:
                 return "robot_self_collision"
         return None
+
+    # ------------------------------------------------- v9 F7/F9 self-distance utilities (PLAN 1.1)
+    # Pure additions: __init__ and check() above are unchanged. The caches below (pair arrays, body-frame KD trees of
+    # the 12 mm samples, per-body fine samples and trees) are built on the first call of one of these methods and
+    # depend only on the body index (and the fine spacing). No logging, no config reads, no draw from __init__'s rng.
+    # Same pairs and samples as check(): for any cap > 0.004, distance(q, cap).d < 0.004 iff check(q) is not None.
+
+    def _sd_cache_get(self) -> dict:
+        c = getattr(self, "_sd_cache", None)
+        if c is None:
+            pa = np.array([a for a, _ in self.pairs], dtype=np.int64)
+            pb = np.array([b for _, b in self.pairs], dtype=np.int64)
+            c = self._sd_cache = {
+                "pa": pa,
+                "pb": pb,
+                "ca": np.array([self.bound_center[int(a)] for a in pa], dtype=float).reshape(-1, 3),
+                "cb": np.array([self.bound_center[int(b)] for b in pb], dtype=float).reshape(-1, 3),
+                "rsum": np.array([self.bound_radius[a] + self.bound_radius[b] for a, b in self.pairs], dtype=float),
+                "trees": {},
+                "fine": {},
+                "cull": {},
+            }
+        return c
+
+    def _sd_tree(self, b: int) -> cKDTree:
+        trees = self._sd_cache_get()["trees"]
+        tree = trees.get(b)
+        if tree is None:
+            tree = trees[b] = cKDTree(self.samples[b])
+        return tree
+
+    _FINE_CELL = 0.024  # m: cluster cell of the fine samples (a speed-only cull; results do not depend on it)
+    _CULL_CELL = 0.06  # m: cluster cell of the 12 mm samples in distance_many (speed-only cull, same results)
+
+    def _cull_body(self, b: int) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+        """Grid clusters of body b's 12 mm samples (body frame, no RNG), cached per body, as (order, starts, centre,
+        radius): the samples of cluster j are self.samples[b][order[starts[j]:starts[j + 1]]] (ascending index)."""
+        cull = self._sd_cache_get()["cull"]
+        hit = cull.get(int(b))
+        if hit is None:
+            label, center, radius = _grid_clusters(self.samples[b], self._CULL_CELL)
+            order = np.argsort(label, kind="stable")
+            starts = np.r_[0, np.cumsum(np.bincount(label, minlength=len(center)))]
+            hit = cull[int(b)] = (order, starts, center, radius)
+        return hit
+
+    def _fine_body(self, b: int, spacing: float) -> _FineBody:
+        """Body b's fine surface samples (body frame) and their KD tree: the calibrated sampler of PLAN 1.1, built on
+        first use from a fresh np.random.default_rng(7) for this body alone, so the samples never depend on which
+        bodies were refined before. Also a grid clustering of the samples (no RNG) for the exact cluster cull."""
+        fine = self._sd_cache_get()["fine"]
+        key = (int(b), float(spacing))
+        hit = fine.get(key)
+        if hit is None:
+            rng = np.random.default_rng(7)
+            pts = _voxel_downsample(
+                np.concatenate([_sample_triangles(v, f, spacing, rng) for v, f in self.rm.body_meshes[b]], axis=0),
+                spacing,
+            )
+            label, center, radius = _grid_clusters(pts, self._FINE_CELL)
+            hit = fine[key] = _FineBody(pts, cKDTree(pts), label, center, radius, cKDTree(center), float(radius.max()))
+        return hit
+
+    def _sphere_lower_bounds(self, R0: np.ndarray, P0: np.ndarray) -> np.ndarray:
+        """Per pair: |c_a - c_b| - (r_a + r_b) of the 12 mm bounding spheres in the world frame (<= true distance)."""
+        c = self._sd_cache_get()
+        ca = P0[c["pa"]] + np.einsum("kij,kj->ki", R0[c["pa"]], c["ca"])
+        cb = P0[c["pb"]] + np.einsum("kij,kj->ki", R0[c["pb"]], c["cb"])
+        return np.linalg.norm(ca - cb, axis=1) - c["rsum"]
+
+    def _distance_fk(self, R0: np.ndarray, P0: np.ndarray, cap: float, bound: float | None = None) -> SelfDistance:
+        """distance() from the state's FK rows. `bound` (DECISIONS D34): a value known to exceed the true distance (the
+        search starts there instead of at cap; pairs and samples that cannot beat it are skipped). The minimum, its
+        pair and its witness samples are those of the search from cap: the first minimum in bound order and sample
+        order is kept either way, and every per-sample value is computed as before. If nothing beats `bound` (it was
+        not above the true value), the search from cap runs."""
+        if bound is not None and bound < cap:
+            st = self._distance_fk(R0, P0, bound)
+            if st.pair is not None:
+                return st
+        lb = self._sphere_lower_bounds(R0, P0)
+        best, arg = float(cap), None
+        for k in np.argsort(lb, kind="stable"):
+            if lb[k] >= best:
+                break
+            a, b = self.pairs[k]
+            loc = (P0[b] - P0[a] + self.samples[b] @ R0[b].T) @ R0[a]  # b's samples in a's body frame
+            near = np.flatnonzero(np.linalg.norm(loc - self.bound_center[a], axis=1) < self.bound_radius[a] + best)
+            if not len(near):
+                continue
+            dd, ii = self._sd_tree(a).query(loc[near], k=1, distance_upper_bound=best)
+            i = int(np.argmin(dd))
+            if dd[i] < best:
+                best, arg = float(dd[i]), (int(k), int(ii[i]), int(near[i]))
+        if arg is None:
+            return SelfDistance(float(cap), None, None, None)
+        k, ia, ib = arg
+        a, b = self.pairs[k]
+        return SelfDistance(best, (a, b), P0[a] + R0[a] @ self.samples[a][ia], P0[b] + R0[b] @ self.samples[b][ib])
+
+    def distance(self, q, cap: float = 0.06) -> SelfDistance:
+        """Minimum sample-pair distance over self.pairs, capped: d == min(true, cap). q has check()'s layout
+        ([q7, f_eff, -f_eff], i.e. rb.q()). Sphere lower bound per pair, pairs in bound order, body-frame KD trees,
+        early exit once the bound reaches the best distance."""
+        R, P = self.rm.fk(np.atleast_2d(np.asarray(q, dtype=float))[:1])
+        return self._distance_fk(R[0], P[0], cap)
+
+    def distance_many(self, Q, cap: float) -> tuple[np.ndarray, np.ndarray]:
+        """Q (K, 9) -> (K,) distances capped at cap (element k == min(distance(Q[k]).d, cap)) and (K,) the index into
+        self.pairs of the closest pair, -1 where nothing is closer than cap. Batched FK, then distance_many_fk."""
+        Q = np.atleast_2d(np.asarray(Q, dtype=float))
+        if len(Q) == 0 or not self.pairs:
+            return np.full(len(Q), float(cap)), np.full(len(Q), -1, dtype=np.int64)
+        R, P = self.rm.fk(Q)
+        return self.distance_many_fk(R, P, cap)
+
+    def distance_many_fk(self, R: np.ndarray, P: np.ndarray, cap: float) -> tuple[np.ndarray, np.ndarray]:
+        """distance_many from the rows' FK (R, P) = rm.fk(Q) (DECISIONS D34: the TRACE self term reuses one FK per
+        rollout). Sphere bounds; pairs in ascending order of their smallest bound, each pair vectorised over the rows
+        it can still improve. Per pair and row, a cluster of b's samples (grid cell _CULL_CELL) is culled before its
+        samples are transformed when the nearest of a's samples to its centre is not closer than its radius plus the
+        row's running distance (no sample of it can then be closer than that distance). Speed only: every kept sample
+        is transformed and queried exactly as by the full scan (per-sample arithmetic, independent of the batch), and
+        a culled sample could not lower its row's minimum, so the values and pair indices are those of the full
+        scan."""
+        n = len(R)
+        d = np.full(n, float(cap))
+        idx = np.full(n, -1, dtype=np.int64)
+        if n == 0 or not self.pairs:
+            return d, idx
+        c = self._sd_cache_get()
+        ca = P[:, c["pa"]] + np.einsum("nkij,kj->nki", R[:, c["pa"]], c["ca"])
+        cb = P[:, c["pb"]] + np.einsum("nkij,kj->nki", R[:, c["pb"]], c["cb"])
+        lb = np.linalg.norm(ca - cb, axis=2) - c["rsum"][None]
+        cand = lb < float(cap)
+        ks = np.flatnonzero(cand.any(axis=0))
+        ks = ks[np.argsort(np.where(cand[:, ks], lb[:, ks], np.inf).min(axis=0), kind="stable")]
+        for k in ks:
+            rows = np.flatnonzero(cand[:, k] & (lb[:, k] < d))
+            if not len(rows):
+                continue
+            a, b = self.pairs[k]
+            order, starts, cen_b, rad_b = self._cull_body(b)
+            Ra, Rb, off, bound = R[rows, a], R[rows, b], P[rows, b] - P[rows, a], d[rows]
+            # b's cluster centres in a's body frame per row (cull arithmetic only). A cluster is kept while a's
+            # bounding sphere and then the nearest of a's samples to its centre lie closer than its radius plus the
+            # row's bound (+1e-9 for rounding): a culled cluster holds no sample closer to a's samples than that bound
+            tree = self._sd_tree(a)
+            cl = (np.tensordot(np.matmul(Ra.transpose(0, 2, 1), Rb), cen_b, axes=([2], [1])).transpose(0, 2, 1)
+                  + np.matmul(off[:, None, :], Ra))                  # Ra^T (Rb c + off), (rows, clusters, 3)
+            lim = rad_b[None] + bound[:, None] + 1e-9
+            rr_c, jj = np.nonzero(np.linalg.norm(cl - self.bound_center[a], axis=2) - self.bound_radius[a] < lim)
+            if not len(rr_c):
+                continue
+            dc, _ = tree.query(cl[rr_c, jj], k=1, distance_upper_bound=float(lim.max()))
+            hit = dc < lim[rr_c, jj]
+            rr_c, jj = rr_c[hit], jj[hit]
+            if not len(rr_c):
+                continue
+            cnt = starts[jj + 1] - starts[jj]
+            rr = np.repeat(rr_c, cnt)
+            mm = order[np.repeat(starts[jj] - np.r_[0, np.cumsum(cnt)[:-1]], cnt) + np.arange(int(cnt.sum()))]
+            world_b = np.einsum("nij,nj->ni", Rb[rr], self.samples[b][mm]) + off[rr]
+            loc = np.einsum("ni,nij->nj", world_b, Ra[rr])  # b's kept samples in a's body frame, per (row, sample)
+            dd, _ = tree.query(loc, k=1, distance_upper_bound=float(bound.max()))
+            vmin = np.full(len(rows), np.inf)
+            np.minimum.at(vmin, rr, dd)
+            better = vmin < bound
+            d[rows[better]] = vmin[better]
+            idx[rows[better]] = k
+        return d, idx
+
+    def _fine_scan_fk(self, R0, P0, st: SelfDistance, slack: float, spacing: float, cap: float,
+                      window: float) -> list[SelfDistance]:
+        """The calibrated fine metric (PLAN 1.1). Refined pairs: every pair whose 12 mm bounding-sphere lower bound is
+        below st.d + slack, where st = the d12 distance of this state (any cap above st.d: the value and pair are the
+        same). Pairs are visited in pair order; a pair is appended with its exact fine minimum and witness when that
+        minimum is below the running minimum + window (window 0: strict improvements only, as the calibration
+        prototype did). The running minimum starts just above the distance of the fine samples nearest to st's witness
+        samples (an actual fine sample pair of a refined pair, so never below the fine minimum), and the fine samples
+        of b are culled by grid clusters before the per-point filter: both are speed-only, the values and witnesses
+        are those of the full scan."""
+        if st.pair is None or st.d >= cap:
+            return []
+        lb = self._sphere_lower_bounds(R0, P0)
+        a0, b0 = st.pair
+        fa, fb = self._fine_body(a0, spacing), self._fine_body(b0, spacing)
+        _, ia = fa.tree.query(R0[a0].T @ (st.pa - P0[a0]))
+        _, ib = fb.tree.query(R0[b0].T @ (st.pb - P0[b0]))
+        upper = float(np.linalg.norm(P0[a0] + R0[a0] @ fa.pts[ia] - P0[b0] - R0[b0] @ fb.pts[ib]))
+        best, found = min(float(cap), upper * (1.0 + 1e-9) + 1e-12), []
+        for k in np.flatnonzero(lb < st.d + slack):
+            bound = best + window
+            if lb[k] >= bound:
+                continue
+            a, b = self.pairs[k]
+            fa, fb = self._fine_body(a, spacing), self._fine_body(b, spacing)
+            ca, ra = self.bound_center[a], self.bound_radius[a]
+            centers = (P0[b] - P0[a] + fb.center @ R0[b].T) @ R0[a]  # b's cluster centres in a's body frame
+            keep = np.linalg.norm(centers - ca, axis=1) - fb.radius < ra + bound + 1e-9
+            if keep.any():
+                reach = fb.radius + fa.radius_max + bound + 1e-9
+                dc, _ = fa.center_tree.query(centers, k=1, distance_upper_bound=float(reach.max()) + 1e-6)
+                keep &= dc < reach
+            if not keep.any():
+                continue
+            idx = np.flatnonzero(keep[fb.label])
+            loc = (P0[b] - P0[a] + fb.pts[idx] @ R0[b].T) @ R0[a]
+            sel = np.linalg.norm(loc - ca, axis=1) < ra + bound
+            near = idx[sel]
+            if not len(near):
+                continue
+            dd, ii = fa.tree.query(loc[sel], k=1, distance_upper_bound=bound)
+            j = int(np.argmin(dd))
+            if dd[j] < bound:
+                v = float(dd[j])
+                found.append(SelfDistance(v, (a, b), P0[a] + R0[a] @ fa.pts[ii[j]], P0[b] + R0[b] @ fb.pts[near[j]]))
+                best = min(best, v)
+        return found
+
+    @staticmethod
+    def _fine_min(found: list[SelfDistance], cap: float) -> SelfDistance:
+        out = None
+        for sd in found:
+            if sd.d < cap and (out is None or sd.d < out.d):
+                out = sd
+        return out if out is not None else SelfDistance(float(cap), None, None, None)
+
+    @staticmethod
+    def _fine_window(found: list[SelfDistance], cap: float, window: float) -> list[SelfDistance]:
+        kept = [sd for sd in found if sd.d < cap]
+        if not kept:
+            return []
+        fmin = min(sd.d for sd in kept)
+        return sorted((sd for sd in kept if sd.d <= fmin + window), key=lambda sd: sd.d)
+
+    def fine_distance(self, q, slack: float = 0.0045, spacing: float = 0.003, cap: float = 0.03) -> SelfDistance:
+        """Fine (3 mm samples) self clearance with its witness pair and points, over the pairs whose 12 mm
+        bounding-sphere lower bound is below distance(q, cap).d + slack (that bound never exceeds the true distance,
+        so the true closest pair is always refined). (cap, None, None, None) when d12 >= cap or nothing is closer."""
+        R, P = self.rm.fk(np.atleast_2d(np.asarray(q, dtype=float))[:1])
+        st = self._distance_fk(R[0], P[0], cap)
+        return self._fine_min(self._fine_scan_fk(R[0], P[0], st, slack, spacing, cap, 0.0), cap)
+
+    def fine_distance_fk(self, R0: np.ndarray, P0: np.ndarray, slack: float = 0.0045, spacing: float = 0.003,
+                         cap: float = 0.03, d12: float | None = None) -> SelfDistance:
+        """fine_distance(q) from the state's FK row (R0, P0) = (R[0], P[0]) of rm.fk(q) (DECISIONS D34: the TRACE
+        self term computes one FK per rollout and passes its rows; rm.fk's rows do not depend on the batch). `d12`:
+        the caller's distance_many value of this state when it is below cap (any rounding of the same minimum): the
+        d12 search then starts just above it (_distance_fk's `bound`). Same value, pair and witness as
+        fine_distance(q)."""
+        bound = None if d12 is None or not d12 < cap else float(d12) * (1.0 + 1e-9) + 1e-12
+        st = self._distance_fk(R0, P0, cap, bound)
+        return self._fine_min(self._fine_scan_fk(R0, P0, st, slack, spacing, cap, 0.0), cap)
+
+    def fine_pairs(self, q, window: float = 0.001, slack: float = 0.0045, cap: float = 0.03,
+                   spacing: float = 0.003) -> list[SelfDistance]:
+        """Every refined pair whose own fine minimum is within `window` of the fine minimum (and below cap), each with
+        its witness points, ascending; element 0 is fine_distance(q) (same pair rule, samples and value)."""
+        R, P = self.rm.fk(np.atleast_2d(np.asarray(q, dtype=float))[:1])
+        st = self._distance_fk(R[0], P[0], cap)
+        return self._fine_window(self._fine_scan_fk(R[0], P[0], st, slack, spacing, cap, window), cap, window)
+
+    def clearance(self, q, cap: float = 0.06, window: float | None = None, slack: float = 0.0045,
+                  spacing: float = 0.003, fine_cap: float = 0.03, d12: SelfDistance | None = None) -> SelfClearance:
+        """distance(q, cap), fine_distance(q, slack, spacing, fine_cap) and, when window is given,
+        fine_pairs(q, window, slack, fine_cap, spacing), from one FK and one d12 evaluation (F7's in-zone steps judge
+        three states per step). Same values as the three calls. `d12`: the caller's own distance(q, c) of this same q,
+        with c >= max(cap, fine_cap), reused instead of recomputed."""
+        R, P = self.rm.fk(np.atleast_2d(np.asarray(q, dtype=float))[:1])
+        R0, P0 = R[0], P[0]
+        if d12 is None or (d12.pair is None and d12.d < max(float(cap), float(fine_cap))):
+            d12 = self._distance_fk(R0, P0, max(float(cap), float(fine_cap)))
+        elif d12.d >= max(float(cap), float(fine_cap)):
+            d12 = SelfDistance(max(float(cap), float(fine_cap)), None, None, None)
+        st = d12 if d12.d < fine_cap else SelfDistance(float(fine_cap), None, None, None)
+        found = self._fine_scan_fk(R0, P0, st, slack, spacing, fine_cap, 0.0 if window is None else float(window))
+        if d12.d >= cap:
+            d12 = SelfDistance(float(cap), None, None, None)
+        return SelfClearance(d12, self._fine_min(found, fine_cap),
+                             None if window is None else self._fine_window(found, fine_cap, float(window)))
+
+    def pair_name(self, pair) -> str | None:
+        """'panda_link1-panda_link5' for a pair (ia, ib) of body indices (or an index into self.pairs); None for None
+        or -1."""
+        if pair is None:
+            return None
+        if isinstance(pair, (int, np.integer)):
+            if int(pair) < 0:
+                return None
+            pair = self.pairs[int(pair)]
+        a, b = pair
+        names = self.rm.body_names
+        return f"{names[int(a)]}-{names[int(b)]}"
 
 
 ROLLOUT = {"lam": 0.015, "null_gain": 0.2, "stride": 6, "key_iters": 4, "iters": 6, "limit_margin": 0.02}

@@ -24,6 +24,7 @@ diffusion-style sampling.
 from __future__ import annotations
 
 import math
+import time
 
 import torch
 
@@ -41,7 +42,12 @@ DEFAULTS = {
     "history": 10,           # L-BFGS curvature pairs kept per seed
     "ls_steps": 10,          # L-BFGS step candidates 1, 1/2, ..., 2^-(ls_steps-1), evaluated in one J call
     "armijo": 1e-4,          # sufficient-decrease constant of the L-BFGS line search
+    "deadline": None,        # time.perf_counter() value: stop before an iteration that starts past it (None: never)
 }
+
+
+def _late(c):
+    return c["deadline"] is not None and time.perf_counter() >= c["deadline"]
 
 
 def noise_factor(layout, alpha_pos, alpha_rot, eps):
@@ -179,7 +185,8 @@ def explore(name, J, theta, budget_evals, gen, cfg):
     cfg keys (defaults in DEFAULTS): layout (required, see the module docstring); n_samples 256; alpha_pos 0.05 m and
     alpha_rot 0.2 rad (largest per-coordinate noise std; the caller shrinks them with s_l); smooth_eps 1e-3; tau 0.1
     (MPPI, relative temperature, see _MPPI); elite_frac 0.1 (CEM). iters 10 is the caller's per-level iteration
-    count (budget_evals = n_samples * iters).
+    count (budget_evals = n_samples * iters). deadline None: a time.perf_counter() value past which no iteration
+    starts (the result is then the best point evaluated so far).
     """
     if name == "none":
         return theta
@@ -193,6 +200,8 @@ def explore(name, J, theta, budget_evals, gen, cfg):
     rows = torch.arange(M, device=theta.device)
     with torch.no_grad():
         for _ in range(budget_evals // S):
+            if _late(c):
+                break
             z = torch.randn((M, S, D), generator=gen, device=gen.device, dtype=theta.dtype).to(theta.device)
             z[:, 0] = 0.0
             X = method.propose(z)
@@ -220,6 +229,8 @@ def _adam(J, theta, iters, c):
     m, v = torch.zeros_like(x), torch.zeros_like(x)
     best, best_J = x.clone(), x.new_full((x.shape[0],), math.inf)
     for i in range(1, iters + 1):
+        if _late(c):
+            break
         f, g = _value_grad(J, x)
         better = f < best_J
         best, best_J = torch.where(better[:, None], x, best), torch.where(better, f, best_J)
@@ -245,6 +256,8 @@ def _lbfgs(J, theta, iters, c):
     x = theta.detach().clone()
     f, g = _value_grad(J, x)
     for _ in range(iters):
+        if _late(c):
+            break
         q, a = g.clone(), []
         for i in range(h - 1, -1, -1):           # newest pair is last
             a.append(rho[:, i] * (Sh[:, i] * q).sum(1))
@@ -289,7 +302,8 @@ def exploit(name, J, theta, budget_iters, cfg):
     iteration (the line-search candidates), plus one of M rows at the start.
 
     cfg keys (defaults in DEFAULTS): lr 0.01 (Adam step; length of L-BFGS's first gradient step); adam (0.9, 0.999,
-    1e-8); history 10; ls_steps 10; armijo 1e-4. exploit_iters 20 is the caller's per-level count (budget_iters).
+    1e-8); history 10; ls_steps 10; armijo 1e-4; deadline None (no iteration starts past it). exploit_iters 20 is
+    the caller's per-level count (budget_iters).
     """
     if name == "none":
         return theta

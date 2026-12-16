@@ -291,9 +291,10 @@ def astar_paths(snap, p0, pg, inflate, n, cfg, deadline=math.inf):
 
 
 def path_seeds(spline, cand, snap, bodies, gen, cfg, deadline=math.inf):
-    """Straight seed plus H-1 A* (or random) seeds, all at the spline's K (= 4 at level 0)."""
+    """Straight seed plus H-1 A* (or random) seeds, all at the spline's K (= 4 at level 0). H = 1: the straight
+    seed alone, without building the coarse occupancy."""
     th = [spline.straight_theta()]
-    if cfg["seeding"] == "astar":
+    if cfg["seeding"] == "astar" and cfg["H"] > 1:
         inflate = float(bodies.radii[bodies.groups != GROUPS.index("payload")].max()) + 0.01
         th += [spline.theta_from_path(P) for P in astar_paths(snap, spline.p0, spline.pg, inflate, cfg["H"] - 1, cfg,
                                                                 deadline)]
@@ -307,16 +308,19 @@ def path_seeds(spline, cand, snap, bodies, gen, cfg, deadline=math.inf):
 
 
 # --------------------------------------------------------------------------------------------- continuation
-def continuation(obj, spline, theta, gen, cfg, deadline, provided=None, warm=False):
+def continuation(obj, spline, theta, gen, cfg, deadline, provided=None, warm=False, fine=False):
     """Coupled continuation (§6.2) on one candidate: per level explore -> exploit -> multipliers -> best half ->
     exact knot refinement. `provided` (n, D at K = 11) joins at the level whose K matches; `warm` reruns only the
     last level (closed-loop reuse, leave-one-out). The clock is checked before each explore and exploit; past the
-    deadline it stops and returns what exists, sorted by the J of the level reached."""
+    deadline it stops and returns what exists, sorted by the J of the level reached. fine: the clock is also
+    checked before every explore and exploit iteration, so the deadline is overrun by at most one iteration.
+    info: levels_run, and cut = the deadline stopped the search before its last level ended."""
     nl = len(obj.levels)
     levels = [nl - 1] if warm else ([nl - 1] * nl if cfg["continuation"] == "off" else list(range(nl)))
     obj.reset(len(theta))
     s0 = obj.levels[0]["s"]
-    info = {"levels_run": 0}
+    info = {"levels_run": 0, "cut": False}
+    clock = {"deadline": deadline} if fine else {}
     for li, lev in enumerate(levels):
         L = obj.levels[lev]
         if spline.K != L["K"]:
@@ -327,16 +331,19 @@ def continuation(obj, spline, theta, gen, cfg, deadline, provided=None, warm=Fal
             obj.add_seeds(len(provided))
             provided = None
         if time.perf_counter() >= deadline:
+            info["cut"] = True
             break
         sc = L["s"] / s0
         ecfg = {"layout": spline.layout, "n_samples": cfg["n_samples"], "alpha_pos": cfg["alpha_pos"] * sc,
-                "alpha_rot": cfg["alpha_rot"] * sc, "tau": cfg["tau"], "elite_frac": cfg["elite_frac"]}
+                "alpha_rot": cfg["alpha_rot"] * sc, "tau": cfg["tau"], "elite_frac": cfg["elite_frac"], **clock}
         theta = explore(cfg["explore"], obj, theta, cfg["n_samples"] * cfg["explore_iters"][lev], gen, ecfg)
-        if time.perf_counter() < deadline:
-            theta = exploit(cfg["exploit"], obj, theta, cfg["exploit_iters"][lev], {"lr": cfg["lr"]})
+        skipped = time.perf_counter() >= deadline
+        if not skipped:
+            theta = exploit(cfg["exploit"], obj, theta, cfg["exploit_iters"][lev], {"lr": cfg["lr"], **clock})
         obj.update_multipliers(theta)
         info["levels_run"] += 1
         if time.perf_counter() >= deadline:
+            info["cut"] = fine or skipped or li < len(levels) - 1
             break
         if li < len(levels) - 1 and len(theta) > 1:
             with torch.no_grad():

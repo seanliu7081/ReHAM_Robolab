@@ -30,12 +30,12 @@ def main(*, debug=False):
     parser.add_argument("--max-calls", type=int, default=0, help="Model calls per episode (0 for unlimited)")
     parser.add_argument("--max-wall", type=float, default=0.0, help="Wall-clock seconds per episode (0 for unlimited)")
     parser.add_argument("--mode", choices=["baseline", "execution", "full"], default=None,
-                        help="Harness preset: baseline, execution (execution fixes only, identical prompt), or full (execution + structured feedback)")
+                        help="Harness preset: baseline, execution (execution fixes only, identical prompt), or full (execution + structured feedback + trace_search)")
     parser.add_argument("--features", default="",
-                        help="Comma-separated feature switches: close_gate,self_clearance,contact_leash,standoff_relay,thin_attach,limit_escape,protocol_feedback")
+                        help="Comma-separated feature switches: close_gate,self_clearance,contact_leash,standoff_relay,thin_attach,limit_escape,protocol_feedback,trace_search; outside every preset until their live checks pass: finish_review,limit_escape_v2,trace_margins,self_collision_escape,zone_guard_align,limit_pin_escape,observe_wrist_load,persistent_wrist_load,adaptive_wrist_load")
     parser.add_argument("--harness-version", choices=["v8", "v9"], default=None,
                         help="Legacy alias for --mode (v8|v9)")
-    parser.add_argument("--v9-flags", default="", help="Legacy alias for --features (F0..F5,P1)")
+    parser.add_argument("--v9-flags", default="", help="Legacy alias for --features (F0..F5,P1,T1)")
     parser.set_defaults(num_runs=1 if debug else 10, instruction_type=["default"])
     if debug:
         parser.set_defaults(task=["JugsOnShelfTask"])

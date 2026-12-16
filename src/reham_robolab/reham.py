@@ -18,13 +18,13 @@ from scipy.sparse.csgraph import connected_components
 from scipy.spatial import Delaunay, QhullError, cKDTree
 from traceplan.contract import EndCandidate
 
-from . import contact_leash, limit_escape, thin_attach, config
+from . import contact_leash, limit_escape, limit_pin, thin_attach, config, self_escape
 from .body import JOINT_SLACK
 from .close_gate import CloseMotionGate, TipAdvance, gate_scope
 from .droid_model import DroidControllerModel, DroidSelfCollisionCheck, dls_joint_target
 from .droid_sim import CONTROL_HZ, LEFT_CAMERA, RIGHT_CAMERA, WRIST_CAMERA
 from .exceptions import EpisodeStopped, StageFailure
-from .geometry import rot_err, rotvec_to_mat
+from .geometry import mat_to_quat_wxyz, rot_err, rotvec_to_mat
 from .guard import ContactDetector
 from .llm import AstraError
 from .motion import Attached, Checker, Executor, Planner
@@ -76,6 +76,101 @@ def _jsonable(x):
     if isinstance(x, Path):
         return str(x)
     return str(x)
+
+
+# v9 chassis switches (F7/F8/F9; PLAN 1.7): the one logging path of every switch event. ReHAMHarness.log builds
+# {"t", "step": rb.steps, "event"} and then applies the fields, so a field with one of these names would replace them.
+SWITCH_LOG_RESERVED = ("t", "step", "event")
+
+
+def _switch_log_error(h, name, error: str) -> None:
+    """Record a switch-log problem in h.switch_log_errors (created on first use) and log it once as
+    v9_switch_log_error through a bare, guarded h.log. Never raises."""
+    try:
+        errors = getattr(h, "switch_log_errors", None)
+        if errors is None:
+            errors = []
+            h.switch_log_errors = errors
+        errors.append({"name": str(name), "error": str(error)})
+    except Exception:
+        pass
+    try:
+        h.log("v9_switch_log_error", name=str(name), error=str(error))
+    except Exception:
+        pass
+
+
+def switch_log(h, name: str, **fields) -> None:
+    """h.log(name, **fields) for a v9 switch event, inside try/except Exception: it never raises, so no switch log can
+    replace an EpisodeStopped or a StageFailure on an exception path. A reserved key (t, step, event) is renamed to
+    `<key>_kw` and recorded; an exception is recorded (h.switch_log_errors, v9_switch_log_error). No-op when h has no
+    log."""
+    log = getattr(h, "log", None)
+    if not callable(log):
+        return
+    bad = [k for k in SWITCH_LOG_RESERVED if k in fields]
+    for k in bad:
+        new = f"{k}_kw"
+        while new in fields:
+            new += "_"
+        fields[new] = fields.pop(k)
+    if bad:
+        _switch_log_error(h, name, "reserved key renamed: " + ", ".join(bad))
+    try:
+        log(name, **fields)
+    except Exception as exc:
+        _switch_log_error(h, name, f"{type(exc).__name__}: {exc}")
+
+
+def switch_safe(h, fn, *args, fallback=None, **kwargs):
+    """Run a switch helper (`_log_f8`, `_f7_transit_log`, `_promote_pin_fields`, the R7 segment log, ...) the way
+    switch_log runs h.log: its value, or `fallback` when it raises an Exception (recorded in h.switch_log_errors and
+    logged as v9_switch_log_error). BaseExceptions such as EpisodeStopped pass through."""
+    try:
+        return fn(*args, **kwargs)
+    except Exception as exc:
+        _switch_log_error(h, getattr(fn, "__name__", repr(fn)), f"{type(exc).__name__}: {exc}")
+        return fallback
+
+
+# v9 F9 limit_pin_escape (PLAN 1.6): the pin fields a transit StageFailure's run_timed detail may carry, promoted to
+# the top level of the transit result (P1's _stop_details keeps only top-level scalars).
+PIN_KEYS = ("pin", "pinned_joint", "pinned_limit", "pinned_margin_rad", "pin_escape", "joint",
+            "pinned_start", "start_margin_rad", "pin_reason")
+
+
+def _promote_pin_fields(info):
+    """v9 F9 (PLAN 1.6, hygiene B2): a copy of a transit StageFailure's info with PIN_KEYS of its detail (a dict, shape
+    1: {"request", "detail"}) at the top level; shapes 2 (trace_conflict) and 3 (measured_gap_mm) come back as copies
+    of their own dicts. Never mutates exc.info."""
+    out = dict(info)
+    d = info.get("detail")
+    if isinstance(d, dict):
+        out.update({k: d[k] for k in PIN_KEYS if k in d})
+    return out
+
+
+# v9 F7 self_collision_escape (PLAN step 1): d12 cap of the transit record (F7_DESIGN 2.5: 20 mm), and the agent-visible
+# result fields of a robot_self_collision result (flat; protocol.CHASSIS_FEEDBACK_FIELDS documents them).
+F7_TRANSIT_CAP_M = 0.02
+F7_FEEDBACK_KEYS = ("self_stop", "self_pair", "self_clearance_m", "self_predicted_clearance_m",
+                    "hand_escape_translation_dir", "hand_escape_rotation_axis", "hand_escape_valid_mm",
+                    "hand_escape_gain_mm", "hand_escape_valid_rad", "hand_escape_rot_gain_mm", "hand_escape_mm_per_cm",
+                    "hand_escape_mm_per_0p1_rad", "self_escalated_reason", "self_escalated_candidates")
+
+
+def _m5(x):
+    """Event distance in m rounded to 1e-5 (PLAN 1.7), None stays None."""
+    return None if x is None else round(float(x), 5) + 0.0
+
+
+def _f7_rows(rows):
+    """v9 F7 relief-gate log: the arm, palm and plane (min of plane_arm / plane_palm) clearances of one
+    _contact_clearances result, m rounded to 1e-5 (None where the scene has no such row)."""
+    planes = [rows[k][0] for k in ("plane_arm", "plane_palm") if k in rows]
+    return {"arm": _m5(rows["arm"][0]) if "arm" in rows else None,
+            "palm": _m5(rows["palm"][0]) if "palm" in rows else None,
+            "plane": _m5(min(planes)) if planes else None}
 
 
 class ReHAMHarness:
@@ -389,10 +484,42 @@ class _ReHAMTransit(TraceMotion):
         return False
 
     def execute(self, req, resp, snap, grip, finger):
-        result = super().execute(req, resp, snap, grip, finger)
+        try:
+            result = super().execute(req, resp, snap, grip, finger)
+        except BaseException as exc:  # drop-check StageFailure, EpisodeStopped: re-raised unchanged
+            if config.on("self_collision_escape"):
+                switch_safe(self.h, self._f7_transit_log, req, resp, finger, None, exc)
+            raise
+        if config.on("self_collision_escape"):
+            switch_safe(self.h, self._f7_transit_log, req, resp, finger, result, None)
         if result.status != "done":
             raise StageFailure(result.status, request=req.request_id, detail=result.info)
         return result
+
+    def _f7_transit_log(self, req, resp, finger, result, exc):
+        """v9 F7 (PLAN 1.6, F7_DESIGN 2.5): v9_f7_transit for every executed transit, including the ones that raised
+        (status "raised:<reason or type>"): d12 minimum and end of the certified path (resp.timed.q with the transit's
+        finger), the measured end (rb.q()) and the minimum over the encoder poses up to a stop (result.measured_q). All
+        four capped at F7_TRANSIT_CAP_M. Robot model and joint encoders only."""
+        h = self.h
+        sg = self_escape.guard_of(h)
+        T = getattr(resp, "timed", None)
+        planned_min = planned_end = measured_min = None
+        if T is not None and len(T.q):
+            d, _ = sg.distance_many(h.rm.full_q(np.asarray(T.q, dtype=float), finger), cap=F7_TRANSIT_CAP_M)
+            planned_min, planned_end = float(d.min()), float(d[-1])
+        measured_end = float(sg.distance(h.rb.q(), cap=F7_TRANSIT_CAP_M).d)
+        mq = getattr(result, "measured_q", None)
+        if mq is not None and len(mq):
+            dm, _ = sg.distance_many(np.asarray(mq, dtype=float), cap=F7_TRANSIT_CAP_M)
+            measured_min = float(dm.min())
+        if exc is None:
+            status = str(result.status)
+        else:
+            status = "raised:" + str(getattr(exc, "reason", None) or type(exc).__name__)
+        switch_log(h, "v9_f7_transit", decision="info", request_id=getattr(req, "request_id", None), status=status,
+                   planned_min_d=_m5(planned_min), planned_end_d=_m5(planned_end), measured_end_d=_m5(measured_end),
+                   measured_min_d=_m5(measured_min))
 
 
 class ReHAMMotion:
@@ -416,6 +543,14 @@ class ReHAMMotion:
         self._contact_model = copy(h.rm)
         self._contact_model.points = h.rm._collision_points(0.008, 0.008, 0.004)
         self.self_guard = DroidSelfCollisionCheck(h.rm)
+        if config.on("self_collision_escape"):
+            # v9 F7 (PLAN 1.5 R10): holding-hand wrist residual, carried across contact segments
+            self._f7_resid = self_escape.WristResidual(config.P_SELF_COLLISION_ESCAPE)
+            # DECISIONS D34: the guard's one-time caches at construction, not in the first TRACE term or D26 search
+            self_escape.warm_guard(self.self_guard, config.P_SELF_COLLISION_ESCAPE.fine_spacing_m)
+        if config.on("limit_pin_escape") and not callable(getattr(self.self_guard, "distance", None)):
+            # v9 F9 (F9_DESIGN 2.5, Q15): F9 never runs without its self gate
+            raise TypeError("limit_pin_escape needs DroidSelfCollisionCheck.distance")
         h._drop_check = self._transit_grip
 
     def _disproved_held_surface(self, att, R, p):
@@ -459,6 +594,8 @@ class ReHAMMotion:
         self._held_radius = float(np.clip(radius[keep].max() + 0.030, 0.080 if pivot else self._held_radius,
                                           HELD_MAX_RADIUS))
         if pivot:
+            if wrist := getattr(self, "_wrist_load", None):
+                wrist.invalidate("payload_pivot")
             h.log("v3_payload_pivot", previous=len(old), disproved=int(disproved.sum()), live=len(live),
                   retained=len(base), held_radius_m=round(self._held_radius, 4))
         hull = hull_surface_samples(base)
@@ -490,6 +627,8 @@ class ReHAMMotion:
                 if not np.all(clearance >= .020):
                     return att
         h.checker.attached = self._update_held_surface(att, live, R, p, opening, disproved=disproved)
+        if config.on("limit_escape_v2") and getattr(self, "_payload_cache", None) is not None:
+            self._payload_cache["attached"] = h.checker.attached  # F6: the cache follows the refreshed model
         if swing:
             h._clear_held_ghost(R, p, live_pts)
         return h.checker.attached
@@ -510,6 +649,8 @@ class ReHAMMotion:
                 self._grip_handover(opening)  # Rev 6.6 section F, as in _gap_event (finger still off its stop)
             if opening <= 0.002 and not (config.on("thin_attach") and getattr(self, "_thin_attached", False)):
                 self._detach()
+                if config.on("limit_escape_v2"):
+                    self._forget_payload_cache()
                 att = None
                 for fr in self.frames:
                     fr.meta.pop("held_box", None)
@@ -642,8 +783,10 @@ class ReHAMMotion:
                 support[slab_idx[inside]] |= sheet[tuple(slab_xy[inside].T)]
         return support
 
-    def _pad_component(self, R, p, opening, max_radius=HELD_MAX_RADIUS):
-        """Measured connected surface through the calibrated pads in the captured views, excluding flat support planes."""
+    def _pad_component(self, R, p, opening, max_radius=HELD_MAX_RADIUS, link=0.008, seed_margin=0.008):
+        """Measured connected surface through the calibrated pads in the captured views, excluding flat support planes.
+        link (linking distance) and seed_margin (around the pads) default to v8's 8 mm; P2's whole-object height
+        widens both."""
         geom = self.h.gripper_geom
         all_pts = voxel_down(np.concatenate([fr.backproject(~fr.robot_mask, 2)[0] for fr in self.frames]), 0.004)
         if len(all_pts) == 0:
@@ -674,14 +817,14 @@ class ReHAMMotion:
         z_lo = geom["pad_z"][0] - 0.008
         z_hi = geom["pad_z"][1] + 0.020
         seed = (
-            (np.abs(local[:, 0]) <= 0.5 * opening + 0.008)
-            & (np.abs(local[:, 1]) < geom["pad_y"] + 0.008)
+            (np.abs(local[:, 0]) <= 0.5 * opening + seed_margin)
+            & (np.abs(local[:, 1]) < geom["pad_y"] + seed_margin)
             & (local[:, 2] >= z_lo)
             & (local[:, 2] <= z_hi)
         )
         if seed.any():
             tree = cKDTree(candidates)
-            _, labels = connected_components(tree.sparse_distance_matrix(tree, 0.008, output_type="coo_matrix"))
+            _, labels = connected_components(tree.sparse_distance_matrix(tree, link, output_type="coo_matrix"))
             return candidates[labels == np.bincount(labels[seed]).argmax()]
         return np.empty((0, 3))
 
@@ -727,6 +870,8 @@ class ReHAMMotion:
                 pts, source = voxel_down(np.concatenate((pts_sam, pts_pad)), 0.004), "SAM+RGBD_pad_component"
                 merged = True
         if len(pts) < 3:
+            if config.on("limit_escape_v2") and self._payload_recall(name, "occluded", thin=thin):
+                return True  # F6: payload hidden from every camera while the grip holds
             return self._thin_unmodelled(name, len(pts_sam), len(pts_pad)) if thin else False
         name = name or "held object"
         local = (pts - p) @ R
@@ -734,6 +879,8 @@ class ReHAMMotion:
         radius = np.linalg.norm(local - c_pad, axis=1)
         keep = radius <= HELD_MAX_RADIUS
         if keep.sum() < 3:
+            if config.on("limit_escape_v2") and self._payload_recall(name, "occluded", thin=thin):
+                return True
             return self._thin_unmodelled(name, len(pts_sam), len(pts_pad)) if thin else False
         pts, local = pts[keep], local[keep]
         model_span = float(np.linalg.norm(np.ptp(local, axis=0)))
@@ -758,6 +905,10 @@ class ReHAMMotion:
         if getattr(self, "gap_floor", None) is None or opening < self.gap_floor:
             self.gap_floor = opening
         h.checker.attached = Attached(1, shape, float(local[:, 2].min()), local, R[2].copy())
+        if config.on("limit_escape_v2"):
+            # F6: kept for this grip (cleared when the fingers open or reach their closed stop)
+            self._payload_cache = {"name": name, "attached": h.checker.attached,
+                                   "held_radius": self._held_radius, "span_ref": span_ref}
         Rc, pc = self.close_pose if self.close_pose is not None else (R, p)
         origin = pc + local @ Rc.T
         lo, hi = origin.min(0) - HELD_MASK_MARGIN, origin.max(0) + HELD_MASK_MARGIN
@@ -784,6 +935,51 @@ class ReHAMMotion:
             self._thin_attached, self._thin_low = True, 0
             self._set_payload_flag(True)
         return True
+
+    # ------------------------------------------------- v9 F6 payload cache across camera occlusion
+    def _payload_recall(self, name, why, thin):
+        """F6: model the held payload when no camera sees it while the grip holds: the model this harness built for
+        the same grip (kept in _payload_cache until the fingers open or reach their closed stop), else, for a hold
+        F4 certified, the slab between the pads (the part of the payload the pads touch; the rest of the object is
+        unseen and unchecked). False when neither exists: the transit is refused as before (payload_not_visible)."""
+        h, (R, p) = self.h, self.rb.eef_pose()
+        opening = self.rb.finger_opening()
+        cache = getattr(self, "_payload_cache", None)
+        if cache is not None:
+            att, source = cache["attached"], "cached_model"
+            name = cache["name"]
+            self._held_radius, self._held_span_ref = cache["held_radius"], cache["span_ref"]
+        elif thin:
+            geom = h.gripper_geom
+            xs = np.linspace(-0.5 * opening, 0.5 * opening, 2)
+            ys = np.arange(-geom["pad_y"], geom["pad_y"] + 1e-9, 0.004)
+            zs = np.arange(geom["pad_z"][0], geom["pad_z"][1] + 1e-9, 0.004)
+            local = np.stack(np.meshgrid(xs, ys, zs, indexing="ij"), -1).reshape(-1, 3)
+            att, source = Attached(1, local, float(local[:, 2].min()), local, R[2].copy()), "thin_pad_slab"
+            name = name or "held object"
+            self._held_radius = float(np.clip(np.linalg.norm(local, axis=1).max() + 0.03, 0.08, HELD_MAX_RADIUS))
+            self._held_span_ref = float(np.linalg.norm(np.ptp(local, axis=0)))
+        else:
+            return False
+        world = p + att.model_site @ R.T
+        obj = ObjectModel(1, name, name, "payload", float(world[:, 2].min()), held=True)
+        obj.set_points(world)
+        h.held, h.held_width, h.objects[1], h.id_map[name] = 1, opening, obj, 1
+        if getattr(self, "gap_floor", None) is None or opening < self.gap_floor:
+            self.gap_floor = opening
+        h.checker.attached = att
+        _set_held_masks(self.frames, R, p, att.pts_site)
+        h.scene.finalize()
+        h.log("v9_f6_payload_cache", object=name, source=source, trigger=why, points=len(att.pts_site),
+              gap_mm=round(1e3 * opening, 2), thin=bool(thin))
+        if thin:
+            self._thin_attached, self._thin_low = True, 0
+            self._set_payload_flag(True)
+        return True
+
+    def _forget_payload_cache(self):
+        """F6: the grip ended (fingers opened or closed onto their stop); no later transit may recall its model."""
+        self._payload_cache = None
 
     # ------------------------------------------------- v9 F4 thin_attach (plan §2.4 intent; notes2/f4mask.md §7)
     def _thin_run_read(self, gap):
@@ -818,6 +1014,8 @@ class ReHAMMotion:
             set_flag(bool(attached))
 
     def _detach(self):
+        if wrist := getattr(self, "_wrist_load", None):
+            wrist.invalidate("detach", new_grasp=True)
         h = self.h
         if h.held is not None:
             pw = self._payload_world()
@@ -849,11 +1047,7 @@ class ReHAMMotion:
             self._thin_run_read(gap)
         if self.gap_floor is not None:
             if config.on("thin_attach") and getattr(self, "_thin_attached", False):
-                # v9 F4: a thin grip sits at or below 2 mm; it is lost once the finger is back at its closed stop.
-                self._thin_low = self._thin_low + 1 if thin_attach.at_stop(gap, self.h.rm) else 0
-                lost = self._thin_low >= config.P_THIN_ATTACH.release_readings
-                if lost:
-                    self.h.log("v9_f4_thin_release", gap_mm=round(1e3 * gap, 4), readings=self._thin_low)
+                lost = self._thin_release_read(gap)
             else:
                 lost = gap <= 0.002
                 if lost and config.on("thin_attach") and thin_attach.off_stop(gap, self.h.rm):
@@ -861,9 +1055,20 @@ class ReHAMMotion:
                     return None
             if lost or gap >= self.gap_floor + 0.006:
                 self._detach()
+                if lost and config.on("limit_escape_v2"):
+                    self._forget_payload_cache()
                 return "grip_lost" if lost else "gap_rise"
             self.gap_floor = min(self.gap_floor, gap)
         return None
+
+    def _thin_release_read(self, gap, **log_extra):
+        """v9 F4 release rule: a thin grip sits at or below 2 mm; it is lost once the finger is back at its closed stop
+        on release_readings consecutive readings. One finger reading in, True when the hold is lost."""
+        self._thin_low = self._thin_low + 1 if thin_attach.at_stop(gap, self.h.rm) else 0
+        lost = self._thin_low >= config.P_THIN_ATTACH.release_readings
+        if lost:
+            self.h.log("v9_f4_thin_release", gap_mm=round(1e3 * gap, 4), readings=self._thin_low, **log_extra)
+        return lost
 
     def _grip_handover(self, gap):
         """v9 F4 grip handover (spec Rev 6.6 section F; M1R finding 1). A hold armed by v8's rule (gap_floor set by a
@@ -875,6 +1080,8 @@ class ReHAMMotion:
         F4 certifies the hold (as for any thin close)."""
         h = self.h
         obj = getattr(h, "objects", {}).get(h.held) if h.held is not None else None
+        if wrist := getattr(self, "_wrist_load", None):
+            wrist.invalidate("grip_handover")
         h.log("v9_f4_grip_handover", gap_mm=round(1e3 * gap, 4),
               deficit_mrad=round(1e3 * thin_attach.deficit(gap, h.rm), 4),
               object=obj.name if obj is not None else self.grasp_name,
@@ -1027,17 +1234,30 @@ class ReHAMMotion:
         null = np.eye(7) - Jp @ J
         tau_load = self.rb.payload_torque
 
-        def predict(displacement):
+        def target(displacement):
             disp = np.asarray(displacement, dtype=float)
             Rg = rotvec_to_mat(disp[3:]) @ R0
             pg = p0 + disp[:3]
             q_cmd = dls_joint_target(cm.rm, q7, Rg, pg, posture, lam=cm.lam, null_gain=cm.null_gain)
             if bias is not None:
                 q_cmd = q_cmd + bias  # F5 escape bias, before the actuator clip as in DroidSimRobot.step(q_bias=)
-            q_act = self.rb.actuator_target(q_cmd, tau_load)
-            q_next, _ = cm.predict_joint_step(q7, qd7, q_act, tau_load)
+            return q_cmd
+
+        def applied(displacement):
+            return self.rb.actuator_target(target(displacement), tau_load)
+
+        def predict(displacement):
+            q_next, _ = cm.predict_joint_step(q7, qd7, applied(displacement), tau_load)
             return q_next
 
+        if config.wrist_mode():
+            def clipped(displacement):
+                raw = target(displacement)
+                lo, hi = cm.rm.limits[:7].T
+                u = self.rb.actuator_target(raw, tau_load)
+                return (raw <= lo) | (raw >= hi) | (u <= lo) | (u >= hi)
+
+            predict.applied, predict.clipped = applied, clipped
         predict.posture_gain = np.diag(1.0 - cm._phi_ee) @ (cm.null_gain * null)
         return predict
 
@@ -1056,6 +1276,8 @@ class ReHAMMotion:
             target = np.maximum(target, np.where(gap < 0.022, np.minimum(gap + 0.002, 0.022), 0.010))
         if config.on("limit_escape"):
             target = limit_escape.brake_target(gap, target)  # F5: a pinned joint asks 2 mrad inward, not a hold
+        if config.on("limit_escape_v2"):
+            target = limit_escape.brake_target_v2(gap, target)  # F6: so does any joint within 15 mrad, up to 20 mrad
         need = np.where(brake, target - np.minimum(coast - lo, hi - coast), 0.0)
         j = int(np.argmax(need))
         if need[j] <= 0:
@@ -1084,7 +1306,56 @@ class ReHAMMotion:
         gated as after_f0_fail instead of taking v8's close->close path, which returns stable_gap with unmoved fingers
         (post-freeze smoke Rev 6.3: TakeMugs J4 stop mid-probe at step 802, re-close 825-837)."""
         self._f0_gate = None
-        result = self._contact_run(candidate, Rg, pg, name)
+        self._f6_release = None
+        seg = None
+        if config.on("self_collision_escape") or config.on("limit_pin_escape"):
+            # v9 R7 (PLAN 1.5): every contact run (internal callers included) gets its chassis segment record, also
+            # when _contact_run raises (EpisodeStopped, StageFailure pass through unchanged)
+            self._f7_segment = None
+            self._f9_pin = None
+            seg = (str(candidate.get("skill")), int(self.rb.steps))
+        wrist = None
+        if mode := config.wrist_mode():
+            from .wrist_control import WristRecovery
+            wrist = getattr(self, "_wrist_load", None)
+            if wrist is None:
+                wrist = self._wrist_load = WristRecovery(self, mode)
+            wrist.begin(candidate["skill"], vars(self).pop("_wrist_candidate", None))
+        try:
+            result = self._contact_run(candidate, Rg, pg, name)
+        except BaseException as exc:
+            if wrist is not None:
+                switch_safe(self.h, wrist.invalidate, "raised")
+                switch_safe(self.h, wrist.close, "raised", self._f9_pin)
+            if seg is not None:
+                # v9 R7 (PLAN 1.7, step 5.2 (k)): through switch_safe, so not even a failing record helper can replace
+                # the EpisodeStopped / StageFailure that propagates here
+                switch_safe(self.h, self._chassis_segment_log, seg, None, exc)
+            raise
+        if wrist is not None:
+            pin = self._f9_pin
+            if pin is not None and pin.retry_worsened and result[1] not in (
+                    "joint_limit", "robot_self_collision", "obstacle_clearance", "wrist_force_jump",
+                    "grip_lost", "gap_rise"):
+                # A caller ending the segment before the next command cannot turn
+                # the provisional response into an arrival or lose the joint stop.
+                result = False, "joint_limit", pin._stop("worsened", self.rb.q())
+            wrist.close(result[1], pin)
+        if self._f6_release is not None:
+            # F6: the segment's hand orientation was released near a joint limit (move_relative, null quaternion)
+            ok, why, detail = result
+            drift = float(np.linalg.norm(rot_err(self.rb.eef_pose()[0], self._f6_release["R_entry"])))
+            result = ok, why, dict(detail, orientation_released_rad=_round(drift, 3))
+            self.h.log("v9_f6_orientation_release", steps=self._f6_release["steps"],
+                       joints=sorted(self._f6_release["joints"]), drift_rad=round(drift, 4), ok=ok, reason=why)
+        self._f6_release = None
+        pin = getattr(self, "_f9_pin", None) if seg is not None else None
+        if pin is not None and pin.engaged:
+            # v9 F9 (PLAN 1.5 R7, F9_DESIGN 2.7): the pin fields on every return of a segment where F9 engaged
+            ok, why, detail = result
+            result = ok, why, dict(detail, **pin.fields())
+        if seg is not None:
+            switch_safe(self.h, self._chassis_segment_log, seg, result, None)   # v9 R7: never replaces the result
         gate, self._f0_gate = self._f0_gate, None
         if gate is not None and gate.retreating and gate.exit_kind is None and not gate.failed:
             gap = self.rb.finger_opening()
@@ -1101,7 +1372,11 @@ class ReHAMMotion:
 
     def _contact_run(self, candidate, Rg, pg, name):
         rb, skill = self.rb, candidate["skill"]
+        wrist = getattr(self, "_wrist_load", None) if config.wrist_mode() else None
         close_gate = f0_event = f0_scope = None
+        # v9 F7 (R9): the finger command before this segment (sweep test only; read only when F7 is on, v8 may not have
+        # set it yet)
+        grip_before = getattr(self, "gripper_command", None) if config.on("self_collision_escape") else None
         if skill == "set_gripper":
             if config.on("close_gate"):
                 # v9 F0 (plan §2.0, close_gate.py): a close that starts from an open gripper must see the fingers close
@@ -1113,11 +1388,15 @@ class ReHAMMotion:
                     f0_scope = gate_scope(self.gripper_command, f0_gap0, f0_tip, getattr(self, "_f0_failed_gap", None))
                 else:
                     self._f0_failed_gap = None
+            if wrist and candidate["gripper"] == "close" and self.gripper_command != "close":
+                wrist.invalidate("new_close", new_grasp=True)
             self.gripper_command = candidate["gripper"]
             self.gaps.clear()
             if self.gripper_command == "open":
                 self._detach()
                 self.grasp_name = self.close_pose = None
+                if config.on("limit_escape_v2"):
+                    self._forget_payload_cache()
             elif self.gap_floor is None:
                 self.grasp_name, self.close_pose = name, rb.eef_pose()
         grip = 1.0 if self.gripper_command == "close" else -1.0
@@ -1140,9 +1419,20 @@ class ReHAMMotion:
         force0 = force.copy()
         limits = self.h.rm.limits[:7]
         moving = skill not in ("wait", "set_gripper")
+        # F6: a move_relative whose orientation the agent left null may turn the hand to keep a joint off its limit
+        orient_free = (moving and skill == "move_relative" and candidate.get("quaternion_wxyz") is None
+                       and config.on("limit_escape_v2"))
+        R_entry_goal = Rg
         last_stop, self._obstacle_stop = self._obstacle_stop, None
         emergency_braking = False
         nearing_pinned = 0
+        pin = None  # v9 F9 (PLAN 1.5 S1): the segment's ContactPin; F7's preview reads pin.biased (R2)
+        if config.on("limit_pin_escape"):
+            applied0 = getattr(rb, "last_q_applied", None)
+            pin = self._f9_pin = limit_pin.ContactPin(
+                config.P_LIMIT_PIN_ESCAPE, limits, skill, moving, self._f9_log, self._pin_detail,
+                jac_fn=self._pin_jacobian,
+                offset0=None if applied0 is None else np.asarray(applied0, float)[:7] - np.asarray(rb.q(), float)[:7])
         # v9 F2 (plan §2.2): two-phase leash for moving contact segments of the empty hand. None keeps the v8 law, and
         # so does a hand that holds an object (an attached payload, or fingers closed but stopped above v8's 2 mm
         # shut gap): the payload's static sag |C F| (5.8 mm for 0.5 kg at pose A) is outside the one-step prediction
@@ -1158,6 +1448,12 @@ class ReHAMMotion:
             else:
                 f2 = contact_leash.F2Contact(self.h.cm, entry_p, chord_len)
         self._f2_segment = f2
+        if wrist:
+            from .wrist_control import CHECKS as wrist_checks
+        if wrist and (not moving or f2 is not None or wrist.obs is None):
+            # Non-moving commands are never additional recovery opportunities.
+            # Their actual steps will expire evidence via the observer clock.
+            wrist = None
 
         def joint_preview(predict, q_zero, zero_gap):
             scale = nominal_fraction
@@ -1221,8 +1517,17 @@ class ReHAMMotion:
                     initial = {body: min(initial[body], row, key=lambda r: r[0]) for body, row in previous.items()}
                     baseline = None
 
-        if why := self._self_collision():
+        f7 = None
+        if config.on("self_collision_escape"):
+            # v9 F7 (PLAN 1.5 S2/S3, F7_DESIGN 2.3 (a), R9, R10): replaces v8's pre-check. A moving skill is never
+            # refused here (its steps are judged by the preview); a set_gripper that changes the finger command is
+            # refused only when its finger sweep enters the band from outside the zone or worsens an in-zone clearance.
+            f7 = self._f7_segment = self._f7_guard(skill)
+            if kind := f7.start(rb.q(), self._f7_finger_target(candidate, grip_before)):
+                return False, "robot_self_collision", self._f7_feedback(f7, rb.q(), self_escape.self_stop_name(kind))
+        elif why := self._self_collision():
             return False, why, {}
+        f7_ratchet_logged = False
         while True:
             R, p = rb.eef_pose()
             if close_gate is not None:
@@ -1245,6 +1550,7 @@ class ReHAMMotion:
             coupling_sv, jac_sv = 1.0, 1.0
             vr_norm, g_p = 0.0, 0.0
             er_par, er_perp = float(er), float(er)
+            J_cur = None
             if moving and hasattr(self.h.cm, "coupling"):
                 A_cur, J_cur = self.h.cm.coupling(q_full)
                 self._coupling_cache = (q_full.copy(), (A_cur, J_cur))
@@ -1262,9 +1568,17 @@ class ReHAMMotion:
                         v_r_hat = v_r / vr_norm
                         er_par = abs(float(dr @ v_r_hat))
                         er_perp = float(np.linalg.norm(dr - (dr @ v_r_hat) * v_r_hat))
+            if pin is not None:
+                # v9 F9 (PLAN 1.5 L1, O4): no F9 bias until this step's pre-step stages one; after freeing, force0
+                # takes only the freed joint's own drive-torque wrench change (narrow rebase)
+                pin.begin_step()
+                if pin.rebase:
+                    force0 = pin.rebased_force0(force0, q_full, getattr(rb, "last_q_applied", None))
             df = force - force0
             f_ext = float(np.linalg.norm(df))
-            if f2 is not None:
+            if pin is not None and pin.armed():
+                pass  # v9 F9 (PLAN 1.5 L2): contact-band freeze while armed (the drive torque reads as a hand wrench)
+            elif f2 is not None:
                 # F2 touch = blocked: the hand made <= half of the controller-predicted progress; count consecutive
                 # touch steps. v8's force band (1.5-18 N on 2 steps, chord >= 10 mm) still marks the hand constrained
                 # (v8's arrival tolerance and stall test: an empty hand pushing or dragging something may end deflected
@@ -1361,11 +1675,35 @@ class ReHAMMotion:
             q_before = q_full[:7]
             prev_gap = np.minimum(q_before - limits[:, 0], limits[:, 1] - q_before)
             posture_base = np.clip(rb.posture, limits[:, 0] + 0.15, limits[:, 1] - 0.15)
+            posture_home = posture_base
+            relief = f7_home = None  # f7_home: q_zero_home when the step carries relief (L12a), else q_zero is it
+            relief_applied = 0.0
+            if f7 is not None and moving and f7.P.relief_rad > 0.0:
+                # v9 F7 (PLAN 1.5 L4, R5, R8): inside the zone, the null-space relief posture becomes the step's
+                # posture base (moving skills only, ReliefRatchet active); the brake composes on it, L11a gates it.
+                # DECISIONS D1 revised: built, off by default (relief_rad 0.0 never reaches this block)
+                relief = f7.relief(q_full, J_cur if J_cur is not None else self.h.cm.coupling(q_full)[1],
+                                   self.h.cm.lam)
+                if relief is not None:
+                    posture_base = relief
+                    emergency_home = emergency_braking
+                elif f7.relief_skip == "ratchet" and not f7_ratchet_logged:
+                    f7_ratchet_logged = True
+                    switch_safe(self.h, self._f7_ratchet_log, f7, q_full)
             posture_step = posture_base
             predict = self._contact_predictor(q_full, posture_base)
             q_zero = predict(np.zeros(6))
+            # v9 F7 (DECISIONS D27.1): F7's coast reference is the plain prediction, zero hand displacement on
+            # posture_home with no brake, relief or F5 / F6 / F9 bias: this q_zero when no relief is carried (a
+            # relieved step takes the relief gate's home one below). v8's checks keep their own coast.
+            f7_coast = q_zero if (f7 is not None and relief is None) else None
             zero_gap = np.minimum(q_zero - limits[:, 0], limits[:, 1] - q_zero)
             brake = (prev_gap < 0.04) | (zero_gap < 0.015)
+            if pin is not None and pin.active():
+                # v9 F9 (PLAN 1.5 L6, hygiene m1): v8's segment-sticky flag from the full mask first, then the F9
+                # joint leaves the brake (no J1/J3 null-space swing while F9 drives it)
+                flag, brake = pin.l6(brake, prev_gap, zero_gap)
+                emergency_braking |= flag
             if brake.any():
                 emergency_braking |= bool(((prev_gap < 0.010) & (zero_gap < 0.0)).any())
                 base_predict, base_zero = predict, q_zero
@@ -1427,6 +1765,28 @@ class ReHAMMotion:
                     fraction = 1.0
             nominal_fraction = fraction
             fraction, q_pred, pred_gap, blocked, pinned = joint_preview(predict, q_zero, zero_gap)
+            if orient_free and J_cur is not None and (toward := limit_escape.release_joints(prev_gap, pred_gap)).any():
+                # F6 (orientation release): the nominal step drives a joint within 15 mrad closer to its limit. Drop the
+                # orientation tracking toward the entry orientation and turn the hand so that joint moves inward; the
+                # goal orientation follows the turn (no pull back), within 0.30 rad of the entry orientation.
+                command0 = fraction * displacement
+                turn = limit_escape.relief_rotation(J_cur, config.P_CONTACT_LEASH.lam, q_before, limits, command0,
+                                                    toward, rot_cap)
+                if turn is not None:
+                    R_turned = rotvec_to_mat(turn) @ R
+                    if np.linalg.norm(rot_err(R_turned, R_entry_goal)) <= config.P_LIMIT_ESCAPE_V2.release_rot_max_rad:
+                        kept = displacement, nominal_fraction
+                        displacement, nominal_fraction = np.r_[command0[:3], turn], 1.0
+                        trial = joint_preview(predict, q_zero, zero_gap)
+                        if trial[3].any():
+                            displacement, nominal_fraction = kept
+                        else:
+                            fraction, q_pred, pred_gap, blocked, pinned = trial
+                            Rg = R_turned
+                            if self._f6_release is None:
+                                self._f6_release = {"R_entry": R_entry_goal, "steps": 0, "joints": set()}
+                            self._f6_release["steps"] += 1
+                            self._f6_release["joints"].update(int(j) + 1 for j in np.flatnonzero(toward))
             # F5: a joint pinned at its limit gets an inward command bias when the nominal step would not free it; the
             # preview is redone with it, so the checks below see the command the robot will get.
             q_bias = limit_escape.escape_bias(q_before, limits, prev_gap, pred_gap) if config.on("limit_escape") else None
@@ -1441,6 +1801,127 @@ class ReHAMMotion:
                                bias_rad=q_bias.round(4).tolist(), margin_rad=prev_gap.round(5).tolist(),
                                nominal_predicted_margin_rad=nominal_gap.round(5).tolist(),
                                predicted_margin_rad=pred_gap.round(5).tolist())
+            if relief is not None:
+                # v9 F7 relief gate (PLAN 1.5 L11a/L12a, R8): the relief is a command, judged against the unrelieved
+                # step of the same hand command (cap, scene and joint clauses); q_zero_home is that step's coast
+                gate = self._f7_relief_gate(
+                    f7, q_full, limits, prev_gap, posture_home, q_bias, moving, displacement, joint_preview, checker,
+                    exclude, (relief, posture_step, predict, q_zero, zero_gap, brake, fraction, q_pred, pred_gap,
+                              blocked, pinned))
+                emergency_braking = emergency_home or gate["home"]["emergency"]  # v8's flag, from v8's coast
+                (posture_base, posture_step, predict, q_zero, zero_gap, brake, fraction, q_pred, pred_gap, blocked,
+                 pinned) = gate["state"]
+                relief_applied = gate["applied"]
+                f7_coast = gate["home"]["base_zero"]  # D27.1: posture_home, before the brake and the bias
+                if relief_applied > 0.0:
+                    f7_home = gate["home"]["q_zero"]
+                if gate["base"] is not None:  # the legacy brake retry composes on the posture that is sent
+                    base_predict, base_zero = gate["base"]
+                switch_log(self.h, "v9_f7_relieved", **gate["log"])
+            f9_home = None  # v9 F9 (PLAN 1.5 L12a, R8): q_zero_home of an F9-biased step (else q_zero is it)
+            f9_predict0 = None  # v9 F9 (DECISIONS D47): the step's predictor without F9's bias (F5's bias kept)
+            if wrist and (pin.retry_worsened or (n == 0 and blocked.sum() == 1)):
+                # A new contact's first force difference is zero, and the empty-hand F2
+                # branch is excluded above. Rebuild only L6/L7/L11 if the original
+                # preview actually stopped. Keep the ordinary preview for attribution.
+                retry = pin.retry_worsened
+                j = pin.j if retry else int(np.flatnonzero(blocked)[0])
+                kind = "worsened" if retry else "start"
+                eligible = j + 1 in pin.P.wrist_joints
+                clear = (eligible and not pose_singular and not constrained and not contact_law
+                         and not orient_free and relief is None and J_cur is not None
+                         and coupling_sv >= wrist_checks.min_coupling and jac_sv >= wrist_checks.min_jacobian
+                         and not np.delete(blocked, j).any() and wrist.scene_clear(checker, exclude, q_full))
+                ordinary = dict(scale=float(fraction), nominal=float(nominal_fraction),
+                                displacement=displacement.tolist(), posture=posture_step.tolist(),
+                                current=q_before.tolist(), qd=rb.joint_vel()[:7].tolist(),
+                                q_full=q_full.tolist(), brake=brake.tolist(), base=posture_base.tolist(),
+                                tau=np.asarray(rb.payload_torque).tolist() if hasattr(rb, "payload_torque") else None,
+                                predicted=q_pred.tolist(), coast=q_zero.tolist(), margin=prev_gap.tolist(),
+                                blocked=blocked.tolist(), bias=None if q_bias is None else q_bias.tolist())
+                levels = wrist.propose(kind, j, q_full, J_cur, displacement, fraction, nominal_fraction,
+                                       np.r_[dp, dr], clear, ordinary) if eligible else []
+                if levels and not retry:
+                    # No mutable F2, F7 or grip state advances in this alternative.
+                    alt_brake = brake.copy()
+                    alt_brake[j] = False
+                    alt_step = posture_base
+                    if alt_brake.any():
+                        alt_step = self._brake_posture(q_before, limits, posture_base, alt_brake,
+                                                       base_predict, base_zero, moving=True)
+                    alt = self._contact_predictor(q_full, alt_step)
+                    az = alt(np.zeros(6))
+                    ag = limit_pin.margins(az, limits)
+                    trial = joint_preview(alt, az, ag)
+                    ab = (limit_escape.escape_bias(q_before, limits, prev_gap, trial[2])
+                          if config.on("limit_escape") else None)
+                    if not np.array_equal(ab, q_bias):
+                        # Do not silently change another escape command in a second preview.
+                        wrist.log("refuse", joint=j + 1, reason="f5_changed")
+                        levels = []
+                    else:
+                        if ab is not None:
+                            alt = self._contact_predictor(q_full, alt_step, ab)
+                            az = alt(np.zeros(6))
+                            ag = limit_pin.margins(az, limits)
+                            trial = joint_preview(alt, az, ag)
+                        posture_step, brake = alt_step, alt_brake
+                        predict, q_zero, zero_gap = alt, az, ag
+                        fraction, q_pred, pred_gap, blocked, pinned = trial
+                if levels:
+                    pin.arm_recovery(q_before, j, pin.P.levels_rad.index(levels[0]))
+                    wrist.tentative = True
+                elif retry:
+                    return False, "joint_limit", pin._stop("worsened", q_before)
+            if pin is not None and pin.active() and moving:
+                # v9 F9 (PLAN 1.5 L12, F9_DESIGN 2.5 item 4, O2/O5/O8): intent, bias, the predictor and joint_preview
+                # redone with the total bias (F5 + F9), the G1/G2 gates; G0 is check_obstacle at L15 against
+                # q_zero_home. Armed: a decline or a refusal is v8's stop (no step); hold: a refused bias is dropped.
+                j9 = pin.j
+                v_j = self._pin_joint_rate(J_cur, q_full, j9, pin.s, fraction * displacement)
+                act, b9 = pin.next_bias(v_j)
+                if act == "decline":
+                    return pin.deferred("declined", v_j=v_j)
+                if act == "release":
+                    pin.release(b9, prev_gap[j9])
+                else:
+                    f9 = np.zeros(7)
+                    f9[j9] = pin.s * b9
+                    total = f9 if q_bias is None else q_bias + f9
+                    saved = (predict, q_zero, zero_gap, fraction, q_pred, pred_gap, blocked, pinned)
+                    predict = self._contact_predictor(q_full, posture_step, total)
+                    q_zero = predict(np.zeros(6))
+                    zero_gap = np.minimum(q_zero - limits[:, 0], limits[:, 1] - q_zero)
+                    fraction, q_pred, pred_gap, blocked, pinned = joint_preview(predict, q_zero, zero_gap)
+                    numbers = {}
+                    if blocked.any():
+                        refused = pin.refuse("joint_preview", "one_step", None, None, None, bias=b9)
+                    else:
+                        finger9 = float(np.clip((q_full[7] - q_full[8]) / 2.0, -0.005, 0.04))
+                        refused, numbers = self._pin_gates(pin, checker, exclude, finger9, q_full, q_pred, saved[4],
+                                                           fraction * displacement, R, p, posture_step, total, q_bias,
+                                                           b9)
+                    if wrist and wrist.tentative:
+                        if not refused:
+                            ok_load, why_load = wrist.check(pin, q_full, J_cur, np.r_[dp, dr],
+                                                              fraction * displacement, predict, q_pred, b9)
+                            if not ok_load:
+                                refused = why_load
+                        if refused:
+                            wrist.log("refuse", joint=j9 + 1, reason=refused)
+                            wrist.obs.refuse(j9, refused)
+                    if refused is not None and pin.armed():
+                        return pin.deferred("refused", refused_by=refused, v_j=v_j)
+                    if refused is not None:  # hold: drop the bias, v8's command this step
+                        (predict, q_zero, zero_gap, fraction, q_pred, pred_gap, blocked, pinned) = saved
+                        pin.release("gate:" + refused, prev_gap[j9])
+                    else:
+                        pin.stage(b9, dict(numbers, nominal_pred_margin_rad=float(saved[5][j9]),
+                                           pred_margin_rad=float(pred_gap[j9])))
+                        f9_home = f7_home if f7_home is not None else self._f7_compose(
+                            q_full, limits, prev_gap, posture_home, q_bias, moving)["q_zero"]
+                        f9_predict0 = saved[0]
+                        q_bias = total
             escape_args, escape_kw = ((), {}) if q_bias is None else ((q_bias,), {"q_bias": q_bias})
             if moving and blocked.any():
                 j = int(np.argmin(np.where(blocked, pred_gap, np.inf)))
@@ -1448,7 +1929,34 @@ class ReHAMMotion:
             command = fraction * displacement
             if moving:
                 finger = float(np.clip((q_full[7] - q_full[8]) / 2.0, -0.005, 0.04))
-                detail, _, baseline = check_obstacle(p, q_pred, q_zero)
+                q_home = f9_home if f9_home is not None else f7_home
+                detail, _, baseline = check_obstacle(p, q_pred, q_zero if q_home is None else q_home)
+                if detail and pin is not None and pin.biased:
+                    # v9 F9 (F9_DESIGN 2.5 item 5, O7, O8): G0 refused the biased step against q_zero_home; never the
+                    # legacy brake retry or _recovery_step (F9's gates did not preview their alternatives)
+                    refused = pin.refuse("obstacle_preview", "one_step", detail.get("clearance_m"), None, None,
+                                         refused_by="obstacle")
+                    if pin.armed():
+                        return pin.deferred("refused", refused_by=refused)
+                    self._obstacle_stop = rb.steps, remaining(R, p)
+                    return False, "obstacle_clearance", dict(detail, **pin.fields())
+                if detail and f7_home is not None:
+                    # v9 F7 (R8; NOTES step 1 part B, deviation): a relieved step that fails the obstacle check
+                    # against the home coast is never sent; the relief is dropped and the unrelieved step is judged
+                    # exactly as v8 judges it (legacy brake retry, recovery and stops below see no relief)
+                    home = gate["home"]
+                    posture_base, posture_step, predict, q_zero, zero_gap, brake = (
+                        posture_home, home["step"], home["predict"], home["q_zero"], home["zero_gap"], home["brake"])
+                    base_predict, base_zero = home["base_predict"], home["base_zero"]
+                    fraction, q_pred, pred_gap, blocked, pinned = joint_preview(predict, q_zero, zero_gap)
+                    relief_applied, f7_home = 0.0, None
+                    switch_log(self.h, "v9_f7_relieved", **dict(gate["log"], decision="info", relief_scale=0.0,
+                                                                dropped_by="obstacle"))
+                    if blocked.any():
+                        j = int(np.argmin(np.where(blocked, pred_gap, np.inf)))
+                        return joint_stop(j, pred_gap)
+                    command = fraction * displacement
+                    detail, _, baseline = check_obstacle(p, q_pred, q_zero)
                 if detail and brake.any():
                     legacy_step = self._brake_posture(q_before, limits, posture_base, brake, base_predict, base_zero)
                     if not np.array_equal(posture_step, legacy_step):
@@ -1492,25 +2000,171 @@ class ReHAMMotion:
                 if detail:
                     self._obstacle_stop = rb.steps, remaining(R, p)
                     return False, "obstacle_clearance", detail
+                if f7 is not None:
+                    f7_nearing = nearing_pinned  # v9 F7 (D32): the count before this step; a brake-scaled step recounts
                 nearing_pinned = nearing_pinned + 1 if pinned is not None else 0
                 if nearing_pinned >= 4:
                     return joint_stop(pinned, pred_gap)
+                if f7 is not None:
+                    # v9 F7 (PLAN 1.5 L16, F7_DESIGN 2.3 (c), R1-R3, R9, R10; DECISIONS D27): the last gate before
+                    # rb.step judges the final composed command against the plain coast f7_coast. enter_zone is
+                    # scaled with the composed predictor (never an F9-biased step, R2), with the joint rule and the
+                    # obstacle check (v8's coast) re-run on the scaled step (R3); every other stop refuses the step.
+                    coast = q_zero if f7_home is None else f7_home
+                    f9_biased = bool(pin is not None and pin.biased)
+                    verdict = f7.preview(q_full, q_pred, f7_coast, relief_rad=relief_applied)
+                    f7_judged = None
+                    if (verdict in self_escape.F7_STOPS and not f9_biased and f7_home is None
+                            and not np.array_equal(posture_step, posture_base)
+                            and np.array_equal(command, fraction * displacement)):
+                        # v9 F7 (DECISIONS D32): v8's brake composition is active and F7 would scale or refuse the
+                        # composed step. First the largest brake fraction alpha (posture_base + alpha (posture_step -
+                        # posture_base), bisection to 1/16, alpha 0 included) at which F7 allows the full hand command;
+                        # else, on enter_zone, F7's hand-scale search on the unbraked step (alpha 0); else the stop
+                        # below, judged and logged on the composed step. v8's joint rule (joint_preview), check_obstacle
+                        # and the post-step checks run on whatever step is sent: a step they refuse ends as v8 decides.
+                        # Not for a relieved step, nor for a command v8's _recovery_step chose (on the braked
+                        # predictor); never for an F9-biased step (R2).
+                        f7_judged = f7.keep()
+                        info = dict(trigger=verdict, d_full=f7.d_pred, d_plain=f7.d_plain, gaps_before=prev_gap,
+                                    gaps_full=pred_gap, brake_joints=brake)
+                        alpha, tried = self._f7_brake_search(
+                            f7, q_full, f7_coast, relief_applied,
+                            lambda a: self._f7_brake_alpha(q_full, posture_base, posture_step, a, escape_args,
+                                                           joint_preview, limits))
+                        hand = None
+                        if alpha is not None or tried[0.0][1] == "enter_zone":
+                            a = 0.0 if alpha is None else alpha
+                            (posture_a, predict_a, q_zero_a, zero_gap_a, fraction_a, q_pred_a, pred_gap_a, blocked_a,
+                             pinned_a) = tried[a][0]
+                            f7.adopt(q_full, q_pred_a, f7_coast, relief_rad=relief_applied)
+                            d_alpha_full = f7.d_pred
+                            command_a = fraction_a * displacement
+                            if alpha is None:
+                                # D32.3: F7's hand-scale search (enter_zone) on the unbraked step; R3's joint rule
+                                hand = f7.scale(lambda s: predict_a(s * command_a))
+                                if hand >= f7.P.min_scale:
+                                    command_a = hand * command_a
+                                    q_pred_a = predict_a(command_a)
+                                    pred_gap_a = np.minimum(q_pred_a - limits[:, 0], limits[:, 1] - q_pred_a)
+                                    joint_baseline = np.where(pred_gap_a > zero_gap_a + 1e-5,
+                                                              np.minimum(prev_gap, zero_gap_a), prev_gap)
+                                    blocked_a = (pred_gap_a < 0.010) & (pred_gap_a < joint_baseline - 1e-5)
+                            if alpha is not None or hand >= f7.P.min_scale:
+                                (posture_step, predict, q_zero, zero_gap, fraction, q_pred, pred_gap, blocked,
+                                 pinned, command) = (posture_a, predict_a, q_zero_a, zero_gap_a, fraction_a, q_pred_a,
+                                                     pred_gap_a, blocked_a, pinned_a, command_a)
+                                f7_stop = None
+                                if blocked.any():
+                                    j = int(np.argmin(np.where(blocked, pred_gap, np.inf)))
+                                    f7_stop = joint_stop(j, pred_gap)
+                                else:
+                                    detail, _, baseline = check_obstacle(p, q_pred, q_zero)
+                                    if detail:
+                                        self._obstacle_stop = rb.steps, remaining(R, p)
+                                        f7_stop = False, "obstacle_clearance", detail
+                                    else:
+                                        nearing_pinned = f7_nearing + 1 if pinned is not None else 0
+                                        if nearing_pinned >= 4:
+                                            f7_stop = joint_stop(pinned, pred_gap)
+                                f7.brake_scaled(a, hand_scale=hand, d_alpha_full=d_alpha_full, gaps_sent=pred_gap,
+                                                joint_blocked=f7_stop is not None and f7_stop[1] == "joint_limit",
+                                                obstacle_stop=f7_stop is not None and f7_stop[1] == "obstacle_clearance",
+                                                **info)
+                                if f7_stop is not None:
+                                    return f7_stop
+                                verdict = "brake_scaled"
+                        if verdict != "brake_scaled":
+                            f7.put(f7_judged)
+                            f7.last.update(brake_search=True, **({} if hand is None else {"scale": hand}))
+                    if verdict == "enter_zone" and not f9_biased and f7_judged is None:
+                        scale = f7.scale(lambda s: predict(s * command))
+                        if scale >= f7.P.min_scale:
+                            command = scale * command
+                            q_pred = predict(command)
+                            pred_gap = np.minimum(q_pred - limits[:, 0], limits[:, 1] - q_pred)
+                            joint_baseline = np.where(pred_gap > zero_gap + 1e-5, np.minimum(prev_gap, zero_gap),
+                                                      prev_gap)
+                            blocked = (pred_gap < 0.010) & (pred_gap < joint_baseline - 1e-5)
+                            if blocked.any():
+                                f7.scaled(scale, joint_blocked=True)
+                                j = int(np.argmin(np.where(blocked, pred_gap, np.inf)))
+                                return joint_stop(j, pred_gap)
+                            detail, _, baseline = check_obstacle(p, q_pred, coast)
+                            f7.scaled(scale, obstacle_stop=bool(detail))
+                            if detail:
+                                self._obstacle_stop = rb.steps, remaining(R, p)
+                                return False, "obstacle_clearance", detail
+                            verdict = "scaled"
+                    if verdict in self_escape.F7_STOPS:
+                        stop = f7.stop(verdict, f9_biased=f9_biased)
+                        if f9_biased:  # v9 F9 (R2, O7): F7 refused the biased step; no v9_f9_bias
+                            pin.refuse("f7_preview", "one_step", f7.d_pred, None, None, refused_by="f7")
+                        return False, "robot_self_collision", self._f7_feedback(f7, q_full, stop, d_pred=f7.d_pred)
                 if contact_law:
                     p_set = p + command[:3]
                 if f2 is not None:
                     f2.commanded(p, command[:3], contact_law)
+            if f7 is not None and not moving:
+                # v9 F7 (PLAN 1.5 L16, hold site; hygiene m4; DECISIONS D27.4): wait / set_gripper, the composed hold
+                # judged against the plain hold f7_coast; no scaling (the hold target is fixed), so enter_zone stops too
+                f9_biased = bool(pin is not None and pin.biased)
+                verdict = f7.preview(q_full, q_pred, f7_coast)
+                if (verdict in self_escape.F7_STOPS and not f9_biased
+                        and not np.array_equal(posture_step, posture_base)):
+                    # v9 F7 (DECISIONS D32.5): a brake-driven hold drift: the largest brake fraction alpha at which F7
+                    # allows the hold (alpha 0 = the plain hold); none: the stop below, on the composed hold. v8 has no
+                    # pre-step joint check for holds; its post-step hold rule runs on the sent step (its zero_gap).
+                    f7_judged = f7.keep()
+                    info = dict(trigger=verdict, d_full=f7.d_pred, d_plain=f7.d_plain, gaps_before=prev_gap,
+                                gaps_full=pred_gap, brake_joints=brake)
+                    alpha, tried = self._f7_brake_search(
+                        f7, q_full, f7_coast, 0.0,
+                        lambda a: self._f7_brake_alpha(q_full, posture_base, posture_step, a, escape_args,
+                                                       joint_preview, limits))
+                    if alpha is not None:
+                        (posture_step, predict, q_zero, zero_gap, fraction, q_pred, pred_gap, blocked,
+                         pinned) = tried[alpha][0]
+                        command = fraction * displacement
+                        f7.adopt(q_full, q_pred, f7_coast)
+                        f7.brake_scaled(alpha, d_alpha_full=f7.d_pred, gaps_sent=pred_gap, **info)
+                        verdict = "brake_scaled"
+                    else:
+                        f7.put(f7_judged)
+                        f7.last["brake_search"] = True
+                if verdict in self_escape.F7_STOPS:
+                    stop = f7.stop(verdict, f9_biased=f9_biased)
+                    return False, "robot_self_collision", self._f7_feedback(f7, q_full, stop, d_pred=f7.d_pred)
+            if pin is not None and pin.biased:
+                # v9 F9 (PLAN 1.5 L18, O7): every gate passed, the bias is sent. D47: with the residual hold law, the
+                # same command's one-step prediction without F9's bias, for the residual measured after the step
+                pin.sent(prev_gap[pin.j], q_pred0=f9_predict0(command)
+                         if pin.P.hold_residual and f9_predict0 is not None else None)
+            if wrist:
+                wrist.stage(pin, q_full, command, predict, f9_predict0,
+                            free=not (constrained or contact_law or pose_singular or contact_steps or band_steps))
+                pin.retry_worsened = False
             try:
                 rb.step(rotvec_to_mat(command[3:]) @ R, p + command[:3], grip=grip, posture=posture_step, **escape_kw)
             finally:
-                if brake.any():
-                    rb.posture = posture_base
+                if brake.any() or posture_base is not posture_home:  # F7 (R5): the relief never outlives its step
+                    rb.posture = posture_home
                     if hasattr(rb, "ctrl"):
-                        rb.ctrl.update_initial_joints(posture_base)
+                        rb.ctrl.update_initial_joints(posture_home)
             if f2 is not None:
                 # Prediction for the lag test and the applied target for the observer-bias model (harness's own command).
                 f2.after_step(q_before, q_pred, getattr(rb, "last_q_applied", None), getattr(rb, "last_tau_load", None))
-            if why := self._self_collision():
-                return self._guard_stop(False, why, {})
+            if f7 is None:
+                if why := self._self_collision():
+                    return self._guard_stop(False, why, {})
+            else:
+                # v9 F7 (PLAN 1.5 L21/L22, R10, F7_DESIGN 2.3 (d)): the wrist residual learns the sent step's one-step
+                # error while the hand holds (reset otherwise); then the measured check replaces v8's self check
+                self._f7_resid.update(rb.q()[:7], q_pred, holding=self.h.held is not None or (
+                    self.gripper_command == "close" and rb.finger_opening() > 0.002))
+                if kind := f7.measured(rb.q()):
+                    return self._guard_stop(False, "robot_self_collision",
+                                            self._f7_feedback(f7, rb.q(), self_escape.self_stop_name(kind)))
             q_after = rb.q()[:7]
             gap = np.minimum(q_after - limits[:, 0], limits[:, 1] - q_after)
             if moving:
@@ -1523,6 +2177,15 @@ class ReHAMMotion:
                     self.h.log("v9_f5_release", skill=skill, joints=(np.flatnonzero(freed) + 1).tolist(),
                                margin_rad=gap[freed].round(6).tolist(),
                                previous_margin_rad=prev_gap[freed].round(6).tolist(), stopped=bool(blocked.any()))
+            if pin is not None:
+                # v9 F9 (PLAN 1.5 L24): detection, escalation, hold and waiver checks after v8's rule and F5's release
+                retry_kw = {}
+                if wrist:
+                    retry_kw = wrist.commit(pin, rb.q(), checker, exclude, force, blocked)
+                blocked, pin_stop = pin.post_step(q_after, gap, prev_gap, blocked, getattr(rb, "last_q_applied", None),
+                                                  onset=lambda: rb.wrench()[0] - force, **retry_kw)
+                if pin_stop is not None:
+                    return self._guard_stop(False, "joint_limit", pin_stop)
             if blocked.any():
                 j = int(np.argmin(np.where(blocked, gap, np.inf)))
                 detail = {
@@ -1532,9 +2195,13 @@ class ReHAMMotion:
                 }
                 if config.on("protocol_feedback"):
                     detail.update(self._limit_direction(q_after, j))  # P1 (spec B6)
+                if pin is not None:
+                    detail.update(pin.fields())  # v9 F9 (PLAN 1.5 L25): empty when F9 never engaged
                 return self._guard_stop(False, "joint_limit", detail)
             if moving:
-                detail, measured, _ = check_obstacle(rb.eef_pose()[1], q_pred, q_zero, q_after, baseline)
+                q_home = f9_home if f9_home is not None else f7_home
+                detail, measured, _ = check_obstacle(rb.eef_pose()[1], q_pred, q_zero if q_home is None else q_home,
+                                                     q_after, baseline)
                 if detail:
                     self._obstacle_stop = rb.steps, remaining(*rb.eef_pose())
                     return self._guard_stop(False, "obstacle_clearance", detail)
@@ -1572,6 +2239,430 @@ class ReHAMMotion:
         return {"limit": "upper" if upper else "lower",
                 "hand_motion_toward_limit": {"translation_dir": _unit(row[:3]), "rotation_axis": _unit(row[3:])}}
 
+    # ------------------------------------------------- v9 F9 limit_pin_escape (PLAN rev 2 step 3)
+    def _f9_log(self, name, **fields):
+        switch_log(self.h, name, **fields)
+
+    def _f9_segment_log(self, pin, result, exc):
+        """v9_f9_segment (PLAN R7): joint, outcome, reason ("raised:<reason or type>" when _contact_run raised),
+        max_bias_rad, biased_steps, episodes."""
+        reason = ("raised:" + str(getattr(exc, "reason", None) or type(exc).__name__)) if exc is not None \
+            else str(result[1])
+        switch_log(self.h, "v9_f9_segment", decision="info", reason=reason, **pin.segment_fields())
+
+    def _pin_detail(self, q, j):
+        """F9: v8's post-step joint_limit stop fields of joint j at q (joint, q, margin_rad; P1's limit direction when
+        on), exactly as the v8 stop builds them."""
+        q = np.asarray(q, float)[:7]
+        limits = self.h.rm.limits[:7]
+        detail = {"joint": j + 1, "q": round(float(q[j]), 4),
+                  "margin_rad": round(float(min(q[j] - limits[j, 0], limits[j, 1] - q[j])), 4)}
+        if config.on("protocol_feedback"):
+            detail.update(self._limit_direction(q, j))
+        return detail
+
+    def _pin_jacobian(self, q):
+        """F9 (O3, O4): the grip-site Jacobian (6, 7) at q (robot model)."""
+        return self.h.rm.jacobian(np.asarray(q, float)[None])[0]
+
+    def _pin_joint_rate(self, J, q_full, j, s, command):
+        """F9 intent v_j (F9_DESIGN 1.3): the commanded inward rate of joint j (rad/step) for the step command, row j of
+        J^T (J J^T + lam^2 I)^-1 with the controller model's lam (P1's _limit_direction row)."""
+        if J is None:
+            J = self.h.cm.coupling(q_full)[1]
+        return limit_pin.joint_rate(J, self.h.cm.lam, j, s, command)
+
+    def _pin_clearances(self, checker, exclude, Q, finger, unknown):
+        """F9 G1/G2 scene values of configurations Q: checker.clearance(..., exact=True, unknown=unknown), group ->
+        (len(Q),): observed geometry only (unknown False, F9_DESIGN Q14) or unknown space counted (O2)."""
+        if checker is None:
+            return {}
+        return checker.clearance(np.asarray(Q, float), exclude, finger=finger, exact=True, unknown=unknown)
+
+    def _pin_self_distance(self, q7, q_full):
+        """F9 self band value of an arm configuration with the measured fingers: d12 capped at self_cap_m
+        (self_escape.preview_clearance(...).d, F7's pure utility; used with F7 off too)."""
+        P = config.P_LIMIT_PIN_ESCAPE
+        return float(self_escape.preview_clearance(self.self_guard, q7, float(q_full[7]), cap=P.self_cap_m).d)
+
+    def _pin_payload_self(self, checker, Q, q_full):
+        """F9 O5 (physics m5): per configuration, the distance (m) from the held payload's points (attached.pts_site
+        at the grip-site pose) to the 12 mm samples of panda_link0-5; None without an attached payload."""
+        att = getattr(checker, "attached", None)
+        if att is None or len(getattr(att, "pts_site", ())) == 0:
+            return None
+        rm, sg = self.h.rm, self.self_guard
+        Qf = rm.full_q(np.asarray(Q, float)[:, :7], float(q_full[7]))
+        R, Pp = rm.fk(Qf)
+        Rs, ps = rm.site_pose(Qf, R, Pp)
+        links = [b for b in (rm.body_names.index(f"panda_link{k}") for k in range(6)) if b in sg.samples]
+        out = []
+        for i in range(len(Qf)):
+            pay = ps[i] + np.asarray(att.pts_site, float) @ Rs[i].T
+            pts = np.concatenate([Pp[i, b] + sg.samples[b] @ R[i, b].T for b in links])
+            out.append(float(cKDTree(pts).query(pay, k=1)[0].min()))
+        return np.asarray(out)
+
+    def _pin_settle(self, q_full, Rc, pc, posture, bias, P):
+        """F9 G2 (F9_DESIGN 2.5): the harness's own command loop held at the commanded pose, q <- predict_joint_step(q,
+        qd, actuator_target(dls_joint_target(q, Rc, pc, posture) + bias, tau_load), tau_load) for settle_steps steps
+        from the measured state (the controller model's lam / null_gain, the model's own load estimate), i.e. the
+        "excess load vanishes" asymptote. Returns q at settle_samples."""
+        cm, rb = self.h.cm, self.rb
+        q = np.asarray(q_full, float)[:7].copy()
+        qd = np.asarray(rb.joint_vel(), float)[:7].copy()
+        tau = rb.payload_torque
+        out = []
+        for k in range(1, int(P.settle_steps) + 1):
+            q_cmd = dls_joint_target(cm.rm, q, Rc, pc, posture, lam=cm.lam, null_gain=cm.null_gain)
+            if bias is not None:
+                q_cmd = q_cmd + bias
+            q, qd = cm.predict_joint_step(q, qd, rb.actuator_target(q_cmd, tau), tau)
+            if k in P.settle_samples:
+                out.append(np.asarray(q, float).copy())
+        return out
+
+    def _pin_hand_shift(self, q_a, q_b):
+        """F9 (v9_f9_bias.hand_shift_settle_m): grip-site distance between two arm configurations; None without a
+        site model."""
+        rm = self.h.rm
+        if not hasattr(rm, "site_pose") or not hasattr(rm, "full_q"):
+            return None
+        _, pa = rm.site_pose(rm.full_q(np.asarray(q_a, float)[None, :7], 0.04))
+        _, pb = rm.site_pose(rm.full_q(np.asarray(q_b, float)[None, :7], 0.04))
+        return float(np.linalg.norm(pa[0] - pb[0]))
+
+    def _pin_gates(self, pin, checker, exclude, finger, q_full, q_pred, q_pred0, command, R, p, posture, bias, bias0,
+                   b):
+        """F9 G1 + G2 (F9_DESIGN 2.5; PLAN O2, O5) on a biased step: the now / one-step / settle (with and without F9's
+        bias) values of every observed scene group and plane row (G1 not for arm / palm: G0 is check_obstacle), the self
+        band, the payload / finger / palm groups with unknown space counted (O2: refused below need and below the
+        unbiased command's value - scene_tol_m) and the held payload against links 0-5 (O5). Returns (refused_by or
+        None, the numbers of v9_f9_bias)."""
+        P = pin.P
+        q_full = np.asarray(q_full, float)
+        Rc, pc = rotvec_to_mat(command[3:]) @ R, p + command[:3]
+        S_b = self._pin_settle(q_full, Rc, pc, posture, bias, P)
+        S_0 = self._pin_settle(q_full, Rc, pc, posture, bias0, P)
+        ns = len(S_b)
+        Q = np.vstack([q_full[:7], q_pred, *S_b, *S_0, q_pred0])
+
+        def split(c):
+            c = np.asarray(c, float)
+            return float(c[0]), float(c[1]), c[2:2 + ns], c[2 + ns:2 + 2 * ns], float(c[-1])
+
+        C = self._pin_clearances(checker, exclude, Q, finger, False)
+        D = np.array([self._pin_self_distance(q, q_full) for q in Q])
+        num = {"clear_now_m": {}, "clear_one_step_m": {}, "clear_settle_m": {}, "clear_settle_nobias_m": {}}
+        for g, c in C.items():
+            now, one, sb, s0, _ = split(c)
+            num["clear_now_m"][g], num["clear_one_step_m"][g] = limit_pin.m5(now), limit_pin.m5(one)
+            num["clear_settle_m"][g], num["clear_settle_nobias_m"][g] = limit_pin.m5(sb.min()), limit_pin.m5(s0.min())
+        d_now, d_one, d_sb, d_s0, _ = split(D)
+        num.update(self_now_m=limit_pin.m5(d_now), self_one_step_m=limit_pin.m5(d_one),
+                   self_settle_m=limit_pin.m5(d_sb.min()),
+                   hand_shift_settle_m=limit_pin.m5(self._pin_hand_shift(S_b[-1], S_0[-1])) if ns else None)
+        for g, need in tuple(P.scene_needs_m) + (("self", P.self_band_m),):
+            c = D if g == "self" else C.get(g)
+            if c is None:
+                continue
+            tol = P.self_tol_m if g == "self" else P.scene_tol_m
+            now, one, sb, s0, _ = split(c)
+            if g not in ("arm", "palm") and one < need and one < now - tol:             # G1
+                return pin.refuse(g, "one_step", one, need, now, bias=b), num
+            ref = min(now, float(s0.min()))
+            if sb.min() < need and sb.min() < ref - tol:                                 # G2 (load vanishes)
+                return pin.refuse(g, "settle", float(sb.min()), need, ref, bias=b), num
+        needs = dict(P.scene_needs_m)
+        U = self._pin_clearances(checker, exclude, Q, finger, True)                     # O2: unknown counted
+        for g in ("payload", "finger", "palm"):
+            c = U.get(g)
+            if c is None:
+                continue
+            now, one, sb, s0, one0 = split(c)
+            if one < needs[g] and one < one0 - P.scene_tol_m:
+                return pin.refuse(g, "one_step", one, needs[g], one0, refused_by="unknown_" + g, bias=b), num
+            if sb.min() < needs[g] and sb.min() < float(s0.min()) - P.scene_tol_m:
+                return pin.refuse(g, "settle", float(sb.min()), needs[g], float(s0.min()),
+                                  refused_by="unknown_" + g, bias=b), num
+        PS = self._pin_payload_self(checker, Q, q_full)                                 # O5: payload vs links 0-5
+        if PS is not None:
+            now, one, sb, s0, _ = split(PS)
+            need = P.payload_self_need_m
+            if one < need and one < now - P.self_tol_m:
+                return pin.refuse("payload_self", "one_step", one, need, now, refused_by="payload_self", bias=b), num
+            ref = min(now, float(s0.min()))
+            if sb.min() < need and sb.min() < ref - P.self_tol_m:
+                return pin.refuse("payload_self", "settle", float(sb.min()), need, ref, refused_by="payload_self",
+                                  bias=b), num
+        return None, num
+
+    # ------------------------------------------------- v9 F7 self_collision_escape (PLAN rev 2 step 1, part B)
+    def _chassis_segment_log(self, seg, result=None, exc=None):
+        """v9 R7 (PLAN 1.5): the chassis switches' record of one contact run, on the normal path (result) and when
+        _contact_run raised (exc). Never raises (switch_safe); a no-op when the switches are off (seg is None).
+        F9: v9_f9_segment when the segment's ContactPin engaged; F7: v9_f7_segment."""
+        if seg is None:
+            return
+        pin = getattr(self, "_f9_pin", None)
+        if pin is not None and pin.engaged:
+            switch_safe(self.h, self._f9_segment_log, pin, result, exc)
+        if config.on("self_collision_escape"):
+            switch_safe(self.h, self._f7_segment_log, seg, result, exc)
+
+    def _f7_segment_log(self, seg, result, exc):
+        """v9_f7_segment (PLAN step 1 events): skill, the run's step range seg_first_step .. seg_last_step (empty when
+        it took no action; G3/G9's contact steps), actions, ok and reason ("raised:<reason or type>" when it raised)."""
+        skill, start = seg
+        steps = int(self.rb.steps)
+        if exc is not None:
+            ok, reason = False, "raised:" + str(getattr(exc, "reason", None) or type(exc).__name__)
+        else:
+            ok, reason = bool(result[0]), str(result[1])
+        switch_log(self.h, "v9_f7_segment", decision="info", skill=skill, seg_first_step=start + 1,
+                   seg_last_step=steps, actions=steps - start, ok=ok, reason=reason)
+
+    def _f7_log(self, name, **fields):
+        switch_log(self.h, name, **fields)
+
+    def _f7_guard(self, skill):
+        """v9 F7 (S2/S3): the segment's SegmentGuard with a fresh ReliefRatchet (R8) and the motion's WristResidual
+        (R10, reset here when the grip state, i.e. the held label or the finger command, changed)."""
+        P = config.P_SELF_COLLISION_ESCAPE
+        resid = getattr(self, "_f7_resid", None)
+        if resid is None:
+            resid = self._f7_resid = self_escape.WristResidual(P)
+        resid.on_segment((self.h.held, self.gripper_command))
+        sg = getattr(self, "self_guard", None) or self_escape.guard_of(self.h)
+        return self_escape.SegmentGuard(sg, self.h.rm, P, skill, log=self._f7_log, resid=resid,
+                                        ratchet=self_escape.ReliefRatchet(P))
+
+    def _f7_finger_target(self, candidate, grip_before):
+        """v9 F7 (R9): the reachable commanded opening (f_eff) of a set_gripper that changes the finger command, the
+        end of its segment-start sweep; None (no sweep) for moving skills, wait and an unchanged command. The target is
+        the measured opening when the fingers cannot move toward it: a close while the hand holds (h.held), or fingers
+        stalled while already commanded toward it (moved < 0.1 mm in the last step). Encoders and robot model only."""
+        if candidate.get("skill") != "set_gripper":
+            return None
+        cmd = self.gripper_command
+        if cmd not in ("open", "close") or cmd == grip_before:
+            return None
+        rm, rb = self.h.rm, self.rb
+        target = self_escape.finger_target(rm, cmd)
+        f_now = float(rb.q()[7])
+        if cmd == "close" and self.h.held is not None:
+            return f_now
+        if grip_before in ("open", "close"):
+            before = self_escape.finger_target(rm, grip_before)
+            toward = (before - f_now) * (target - f_now) > 0.0 and abs(before - f_now) > 1e-4
+            if toward and abs(float(rb.joint_vel()[7])) * self.h.cm.dt < 1e-4:
+                return f_now
+        return target
+
+    def _f7_compose(self, q_full, limits, prev_gap, base, q_bias, moving):
+        """v9 F7 (R8): the step's predictor on posture base `base`, composed exactly as the contact step composes it:
+        coast and zero-gap brake mask (L5-L6), _brake_posture (L7), F5's bias (L11). `emergency` is v8's segment-flag
+        term on this coast; base_predict / base_zero are the pre-brake ones (the legacy brake retry)."""
+        q_before = q_full[:7]
+        predict = self._contact_predictor(q_full, base)
+        q_zero = predict(np.zeros(6))
+        zero_gap = np.minimum(q_zero - limits[:, 0], limits[:, 1] - q_zero)
+        brake = (prev_gap < 0.04) | (zero_gap < 0.015)
+        out = {"step": base, "brake": brake, "emergency": False, "base_predict": predict, "base_zero": q_zero}
+        if brake.any():
+            out["emergency"] = bool(((prev_gap < 0.010) & (zero_gap < 0.0)).any())
+            out["step"] = self._brake_posture(q_before, limits, base, brake, predict, q_zero, moving=moving)
+            predict = self._contact_predictor(q_full, out["step"])
+            q_zero = predict(np.zeros(6))
+            zero_gap = np.minimum(q_zero - limits[:, 0], limits[:, 1] - q_zero)
+        if q_bias is not None:
+            predict = self._contact_predictor(q_full, out["step"], q_bias)
+            q_zero = predict(np.zeros(6))
+            zero_gap = np.minimum(q_zero - limits[:, 0], limits[:, 1] - q_zero)
+        out.update(predict=predict, q_zero=q_zero, zero_gap=zero_gap)
+        return out
+
+    def _f7_brake_alpha(self, q_full, posture_base, posture_step, alpha, escape_args, joint_preview, limits):
+        """v9 F7 (DECISIONS D32.2): the step with v8's brake posture delta scaled by alpha, posture(alpha) =
+        posture_base + alpha (posture_step - posture_base), the step's own bias composed as usual (escape_args: F5's
+        q_bias, the one the sent step carries), and v8's joint_preview (fraction, nearing, blocked, pinned) on it: the
+        step that would be sent at alpha with the full hand command. Returns (posture, predict, q_zero, zero_gap,
+        fraction, q_pred, pred_gap, blocked, pinned)."""
+        posture = posture_base + alpha * (posture_step - posture_base)
+        predict = self._contact_predictor(q_full, posture, *escape_args)
+        q_zero = predict(np.zeros(6))
+        zero_gap = np.minimum(q_zero - limits[:, 0], limits[:, 1] - q_zero)
+        return (posture, predict, q_zero, zero_gap, *joint_preview(predict, q_zero, zero_gap))
+
+    @staticmethod
+    def _f7_brake_search(f7, q_full, f7_coast, relief_rad, compose):
+        """v9 F7 (DECISIONS D32.2): the largest alpha (self_escape.brake_alpha: alpha 0 first, bisection to 1/16) for
+        which F7 allows the full hand command of compose(alpha) (_f7_brake_alpha), judged silently (SegmentGuard.judge)
+        against the plain coast. Returns (alpha or None, {alpha: (step tuple, verdict)} of every alpha judged)."""
+        tried = {}
+
+        def allowed(alpha):
+            st = compose(alpha)
+            verdict = f7.judge(q_full, st[5], f7_coast, relief_rad=relief_rad)
+            tried[alpha] = (st, verdict)
+            return verdict in self_escape.F7_ALLOWS
+
+        return self_escape.brake_alpha(allowed), tried
+
+    def _f7_relief_gate(self, f7, q_full, limits, prev_gap, posture_home, q_bias, moving, displacement,
+                        joint_preview, checker, exclude, relieved):
+        """v9 F7 relief gate (PLAN 1.5 L11a/L12a, R8) on a step that carries the null-space relief. `relieved` is the
+        step composed on the relief posture: (relief, posture_step, predict, q_zero, zero_gap, brake, fraction, q_pred,
+        pred_gap, blocked, pinned). It is compared with the unrelieved prediction q_pred_nr of the same hand command
+        (posture_home with v8's brake composition, the same q_bias and fraction):
+        1. cap: the relief-induced motion of the arm samples (links 2-7) is at most relief_cap_m; a larger relief is
+           scaled linearly, posture_home + s (relief - posture_home), with one rebuild;
+        2. scene: dropped if a _contact_clearances row of the relieved prediction is below min(its threshold, the
+           unrelieved row) - relief_scene_tol_m;
+        3. joint: dropped if it lowers by more than 1e-4 rad the margin of a joint (predicted step or coast) that is
+           then inside the relief_joint_band_rad zero-gap brake band;
+        4. self (part-B addition, NOTES deviation): dropped if F7's own preview would refuse the relieved step.
+        Returns {"state": the step tuple to continue with (posture_base first; posture_home itself when dropped),
+        "applied": relief rad sent (0 when dropped), "home": the unrelieved composition (its q_zero is q_zero_home,
+        v8's coast; its base_zero is F7's plain coast, D27.1),
+        "base": (base_predict, base_zero) of the posture continued with when it was rebuilt (cap or drop; the legacy
+        brake retry's pre-brake predictor), else None, "log": the v9_f7_relieved fields}."""
+        P = f7.P
+        f_eff = float(q_full[7])
+        home = self._f7_compose(q_full, limits, prev_gap, posture_home, q_bias, moving)
+        relief = relieved[0]
+        state, base = relieved, None
+        fraction = state[6]
+        q_pred_nr = home["predict"](fraction * displacement)
+
+        def motion(q_r, q_nr):
+            return self_escape.arm_sample_motion(f7.sg, self_escape.full_q(q_r, f_eff), self_escape.full_q(q_nr, f_eff))
+
+        moved = motion(state[7], q_pred_nr)
+        cap_scale = 1.0
+        if moved > P.relief_cap_m:
+            cap_scale = P.relief_cap_m / moved
+            post = posture_home + cap_scale * (relief - posture_home)
+            comp = self._f7_compose(q_full, limits, prev_gap, post, q_bias, moving)
+            state = (post, comp["step"], comp["predict"], comp["q_zero"], comp["zero_gap"], comp["brake"],
+                     *joint_preview(comp["predict"], comp["q_zero"], comp["zero_gap"]))
+            base = comp["base_predict"], comp["base_zero"]
+            if state[6] != fraction:
+                fraction = state[6]
+                q_pred_nr = home["predict"](fraction * displacement)
+            moved = motion(state[7], q_pred_nr)
+        finger = float(np.clip((q_full[7] - q_full[8]) / 2.0, -0.005, 0.04))
+        rows_r = self._contact_clearances(checker, exclude, state[7], finger)
+        rows_nr = self._contact_clearances(checker, exclude, q_pred_nr, finger)
+        scene = any(row[0] < min(row[2], rows_nr[g][0]) - P.relief_scene_tol_m
+                    for g, row in rows_r.items() if g in rows_nr)
+        band = P.relief_joint_band_rad
+        gap_r, zg_r = state[8], state[4]
+        gap_nr = np.minimum(q_pred_nr - limits[:, 0], limits[:, 1] - q_pred_nr)
+        joint = bool((((gap_r < band) & (gap_r < gap_nr - 1e-4))
+                      | ((zg_r < band) & (zg_r < home["zero_gap"] - 1e-4))).any())
+        dropped = "scene" if scene else ("joint" if joint else None)
+        if dropped is None and f7.judge(q_full, state[7], home["base_zero"],
+                                        cap_scale * float(P.relief_rad)) in self_escape.F7_STOPS:
+            # NOTES step 1 part B, deviation: the relief never turns a step into an F7 refusal; the unrelieved step
+            # is judged instead (judged against the plain coast, home["base_zero"], DECISIONS D27.1)
+            dropped = "self"
+        if dropped is None:
+            applied = cap_scale * float(P.relief_rad)
+        else:
+            applied = 0.0
+            state = (posture_home, home["step"], home["predict"], home["q_zero"], home["zero_gap"], home["brake"],
+                     *joint_preview(home["predict"], home["q_zero"], home["zero_gap"]))
+            base = home["base_predict"], home["base_zero"]
+        info = f7.relief_info or {}
+        log = dict(
+            decision="relieved" if dropped is None else "info",
+            seg_step=f7.actions,
+            skill=f7.skill,
+            kind="null_space",
+            relief_rad=round(float(P.relief_rad), 6),
+            relief_scale=round(cap_scale if dropped is None else 0.0, 6),
+            cap_scale=round(cap_scale, 6),
+            dropped_by=dropped,
+            arm_motion=_m5(moved),
+            null_norm=None if info.get("null_norm") is None else round(float(info["null_norm"]), 6),
+            f_now=_m5(info.get("f_now")),
+            fine_best=_m5(info.get("fine_best")),
+            expected_gain=_m5(info.get("expected_gain")),
+            pair=info.get("pair"),
+            clear_relieved=_f7_rows(rows_r),
+            clear_unrelieved=_f7_rows(rows_nr),
+            v8_would_stop=bool(f7.d12_at(q_full).d < P.band_m),
+        )
+        return {"state": state, "applied": applied, "home": home, "base": base, "log": log}
+
+    def _f7_ratchet_log(self, f7, q_full):
+        """v9_f7_relieved (info, dropped_by "ratchet"), once per segment: the ReliefRatchet ended the relief."""
+        P = f7.P
+        c = f7.clearance_at(q_full)
+        switch_log(self.h, "v9_f7_relieved", decision="info", seg_step=f7.actions, skill=f7.skill, kind="null_space",
+                   relief_rad=round(float(P.relief_rad), 6), relief_scale=0.0, cap_scale=None, dropped_by="ratchet",
+                   arm_motion=None, null_norm=None, f_now=_m5(c.fine.d), fine_best=_m5(f7.ratchet.best),
+                   expected_gain=None, pair=f7.sg.pair_name(c.fine.pair), clear_relieved=None, clear_unrelieved=None,
+                   v8_would_stop=bool(c.d12.d < P.band_m))
+
+    def _f7_feedback(self, f7, q9, self_stop, d_pred=None):
+        """v9 F7 agent feedback of a robot_self_collision result (PLAN step 1 'Agent feedback', F7_DESIGN 2.6, as
+        amended by DECISIONS D26; the reason stays robot_self_collision, no prompt change). Flat fields, so P1's
+        _stop_details keeps them: self_stop, self_pair (fine witness pair), self_clearance_m (d12 now),
+        self_predicted_clearance_m (d12 of the refused step; preview stops only) and the grip-site escape measured by
+        self_escape.escape_line_search (D26): hand_escape_translation_dir / hand_escape_rotation_axis (world frame of
+        xyz_m, P1's _unit; null when no candidate stays non-decreasing in fine clearance for 5 mm / 0.04 rad),
+        hand_escape_valid_mm / hand_escape_valid_rad (their valid length), hand_escape_gain_mm /
+        hand_escape_rot_gain_mm (the measured fine gain at that length), hand_escape_mm_per_cm /
+        hand_escape_mm_per_0p1_rad (the measured gain, only when the valid length is the full 10 mm / 0.1 rad).
+        Inputs: joint encoders (q9 = rb.q()), the harness's robot model and its own command preview."""
+        q9 = np.asarray(q9, dtype=float).reshape(-1)
+        c = f7.clearance_at(q9)
+        wit = c.fine if c.fine.pair is not None else c.d12
+        twist = self_escape.escape_twist(self.h.rm, q9, self_escape.witness_gradient(self.h.rm, q9, wit),
+                                         self.h.cm.lam)
+        out = {"self_stop": self_stop, "self_pair": f7.sg.pair_name(wit.pair), "self_clearance_m": _round(c.d12.d, 5)}
+        if d_pred is not None:
+            out["self_predicted_clearance_m"] = _round(d_pred, 5)
+        # D26: the reported direction / axis are measured by a line search on the robot model (fine metric), never
+        # only predicted; null when no candidate stays non-decreasing for 5 mm / 0.04 rad. The per-cm / per-0.1-rad
+        # gains are the measured gains, reported only when the valid length is the full 10 mm / 0.1 rad.
+        P = f7.P
+        ls = self_escape.escape_line_search(
+            self.h.rm, lambda q: f7.sg.fine_distance(q, slack=P.fine_slack_m, spacing=P.fine_spacing_m,
+                                                     cap=self_escape.FINE_CAP).d, q9, twist, self.h.cm.lam,
+            fine_of_fk=lambda R0, P0: f7.sg.fine_distance_fk(R0, P0, slack=P.fine_slack_m, spacing=P.fine_spacing_m,
+                                                             cap=self_escape.FINE_CAP).d)   # D34: one FK per state
+        t_ok, r_ok = ls["translation_dir"] is not None, ls["rotation_axis"] is not None
+        full_t = t_ok and ls["valid_m"] >= self_escape.ESCAPE_STEPS * self_escape.ESCAPE_STEP_M - 1e-12
+        full_r = r_ok and ls["valid_rad"] >= self_escape.ESCAPE_ROT_STEPS * self_escape.ESCAPE_ROT_STEP_RAD - 1e-12
+        out.update(hand_escape_translation_dir=_unit(ls["translation_dir"]) if t_ok else None,
+                   hand_escape_rotation_axis=_unit(ls["rotation_axis"]) if r_ok else None,
+                   hand_escape_valid_mm=_round(1e3 * ls["valid_m"], 3) if t_ok else None,
+                   hand_escape_gain_mm=_round(1e3 * ls["gain_m"], 3) if t_ok else None,
+                   hand_escape_valid_rad=_round(ls["valid_rad"], 3) if r_ok else None,
+                   hand_escape_rot_gain_mm=_round(1e3 * ls["rot_gain_m"], 3) if r_ok else None,
+                   hand_escape_mm_per_cm=_round(1e3 * ls["gain_m"], 2) if full_t else None,
+                   hand_escape_mm_per_0p1_rad=_round(1e3 * ls["rot_gain_m"], 2) if full_r else None)
+        return out
+
+    def _f7_escalation(self, kept, after, left, candidate, profile, ok, why, detail, start):
+        """v9 F7 candidate loop (PLAN step 1; DECISIONS D36), after one alternative ran (a contact candidate, or a
+        transit group): list it when it ran after the kept self refusal ({candidate, reason, self_stop}; self_stop None
+        unless it was a self refusal too), keep the first 0-action robot_self_collision, and log v9_f7_escalated when
+        the loop goes on after a 0-action self refusal (`left` alternatives still to run). Returns (kept, after)."""
+        if kept is not None:
+            stop = detail.get("self_stop") if why == "robot_self_collision" and isinstance(detail, dict) else None
+            after = after + [{"candidate": candidate, "reason": why, "self_stop": stop}]
+        refused = not ok and self.rb.steps == start and why == "robot_self_collision"
+        if refused and kept is None:
+            kept = (why, detail)
+        if refused and left > 0:
+            switch_log(self.h, "v9_f7_escalated", decision="escalated", candidate=candidate, profile=profile,
+                       remaining=left, self_stop=detail.get("self_stop") if isinstance(detail, dict) else None)
+        return kept, after
+
     def held_heights(self):
         """P1 finish_settle_review (spec B3): grip-site height and the lowest point of the measured RGB-D cluster between
         the pads (_pad_component on the current frames, at the current pose and opening) above the harness's visual
@@ -1581,6 +2672,143 @@ class ReHAMMotion:
         pts = self._pad_component(R, p, self.rb.finger_opening()) if self.frames else np.empty((0, 3))
         return {"grip_site": _round(p[2] - table_z, 3),
                 "lowest_point_between_pads": _round(pts[:, 2].min() - table_z, 3) if len(pts) else None}
+
+    # ------------------------------------------------- v9 P2 finish_review
+    def held_object_lowest(self):
+        """P2: the lowest measured point of the whole held object above the visual table estimate: the attached payload
+        model at the current pose together with the RGB-D cluster connected to the pads, grown with P2's wider link
+        and seed margin (a part the fingers hide from one camera, or a body below a handle, stays connected). Only
+        run-time signals (encoders, calibrated RGB-D, the harness's own robot mask). None when neither has points.
+        The underside of a hanging object is mostly hidden from the cameras, so the true lowest point can be lower."""
+        P = config.P_FINISH_REVIEW
+        R, p = self.rb.eef_pose()
+        lows = []
+        att = self.h.checker.attached
+        if att is not None and len(att.pts_site):
+            lows.append(float((p + att.pts_site @ R.T)[:, 2].min()))
+        if self.frames:
+            pts = self._pad_component(R, p, self.rb.finger_opening(), link=P.cluster_link_m,
+                                      seed_margin=P.cluster_seed_margin_m)
+            if len(pts):
+                lows.append(float(pts[:, 2].min()))
+        return _round(min(lows) - float(self.h.visual_table_z), 3) if lows else None
+
+    def holds_object(self):
+        """P2: a closed hand that holds something: an attached payload, a certified thin hold (F4), or fingers stopped
+        above v8's shut gap (not back at the closed stop, as after grip_lost or an empty close)."""
+        if self.h.held is not None or self.rb.finger_opening() > config.P_FINISH_REVIEW.closed_empty_gap_m:
+            return True
+        run = getattr(self, "_thin_run", None)
+        return bool(getattr(self, "_thin_attached", False)) or (run is not None and bool(run.certified))
+
+    def settle_hold(self, steps):
+        """P2 (Stage-1b verification P2-3): the finish settle hold, one latched step at a time (rb.step_hold(1) n times
+        drives the same latched target as rb.step_hold(n)), with each finger reading, the last being the post-hold
+        reading, fed to F4's thin release rule as _gap_event feeds contact steps. A certified thin hold that slips during
+        the hold is released (detached) before the settled review, so held_object_lowest cannot report a lost object
+        at the hand. Encoder readings only. Returns (steps held, None or the release: measured gap and hold step)."""
+        rb, held, lost = self.rb, 0, None
+        for _ in range(max(0, int(steps))):
+            if not rb.step_hold(1):
+                break
+            held += 1
+            if (lost is None and config.on("thin_attach") and self.gap_floor is not None
+                    and getattr(self, "_thin_attached", False)):
+                gap = rb.finger_opening()
+                if self._thin_release_read(gap, during="finish_settle_hold"):
+                    self._detach()
+                    if config.on("limit_escape_v2"):
+                        self._forget_payload_cache()
+                    lost = {"measured_gap_mm": round(1e3 * gap, 2), "hold_step": held}
+        return held, lost
+
+    def _pad_slab_points(self, R, p, opening):
+        """P2 (Stage-1 verification B3): observed surface inside the slab between the open pads: the space between
+        the pads' inner faces (inset by slab_face_inset_m) over the pads' extent across and along the hand, widened by
+        slab_margin_m. Calibrated RGB-D without the harness's robot mask, the table plane and broad support planes (the
+        filters of _pad_component). Rising with the hand open would drag an object wedged there."""
+        P = config.P_FINISH_REVIEW
+        if not self.frames:
+            return np.empty((0, 3))
+        geom = self.h.gripper_geom
+        pts = voxel_down(np.concatenate([fr.backproject(~fr.robot_mask, 2)[0] for fr in self.frames]), 0.004)
+        if len(pts) == 0:
+            return np.empty((0, 3))
+        txy, vtz = self.h.table_xy, self.h.visual_table_z
+        not_table = ~((pts[:, 0] >= txy[0] - 0.02) & (pts[:, 0] <= txy[1] + 0.02) & (pts[:, 1] >= txy[2] - 0.02)
+                      & (pts[:, 1] <= txy[3] + 0.02) & (pts[:, 2] <= vtz + 0.006))
+        keep = not_table & ~self._support_planes(pts, not_table, p) & (self.h.scene.plane_distance(pts) > 0.005)
+        local = (pts - p) @ R
+        inside = (keep
+                  & (np.abs(local[:, 0]) <= 0.5 * opening - P.slab_face_inset_m)
+                  & (np.abs(local[:, 1]) <= geom["pad_y"] + P.slab_margin_m)
+                  & (local[:, 2] >= geom["pad_z"][0] - P.slab_margin_m)
+                  & (local[:, 2] <= geom["pad_z"][1] + P.slab_margin_m))
+        return pts[inside]
+
+    def _hand_scene_distance(self, R, p):
+        """P2: distance from the grip site and the fingertips to the nearest observed surface that is not the robot
+        (harness robot mask) and not the table plane, in the current views; inf when there is none."""
+        if not self.frames:
+            return float("inf")
+        pts = voxel_down(np.concatenate([fr.backproject(~fr.robot_mask, 2)[0] for fr in self.frames]), 0.004)
+        if len(pts):
+            pts = pts[self.h.scene.plane_distance(pts) > 0.005]
+        if not len(pts):
+            return float("inf")
+        geom, opening = self.h.gripper_geom, self.rb.finger_opening()
+        tip = float(geom["pad_z"][1])
+        refs = np.array([p, p + tip * R[:, 2], p + tip * R[:, 2] + 0.5 * opening * R[:, 0],
+                         p + tip * R[:, 2] - 0.5 * opening * R[:, 0]])
+        return float(cKDTree(pts).query(refs)[0].min())
+
+    def clear_view_retract(self, steps_left, release_settled=True):
+        """P2: on a tentative finish with the gripper open and empty, raise the hand straight up by retract_m when it is
+        low (grip site below retract_low_m above the table) or near observed surfaces (retract_near_m), so the settle
+        review sees the scene clear of the hand and the hand clear of what it released. One contact move_relative with
+        the current orientation given (so F6's orientation release cannot turn the open hand): the contact guards bound
+        it (joint limits, reach, arm/palm obstacles, self-collision, force jump). None when the hand is not open and
+        empty or is already high and clear; {"skipped": why} when it stays because rising could drag a released object
+        (the release did not settle, the fingers are not fully open, observed surface lies between the open pads) or
+        the step budget is short; else rise_m, steps and the contact result. Every decision is logged."""
+        P = config.P_FINISH_REVIEW
+        if self.gripper_command != "open" or self.h.held is not None:
+            self.h.log("v9_p2_clear_view_retract", skipped="not_open_empty", gripper=self.gripper_command,
+                       holding=self.h.held is not None)
+            return None
+        R, p = self.rb.eef_pose()
+        height = float(p[2] - self.h.visual_table_z)
+        distance = self._hand_scene_distance(R, p)
+        if height >= P.retract_low_m and distance >= P.retract_near_m:
+            self.h.log("v9_p2_clear_view_retract", skipped="high_clear", height_m=round(height, 4),
+                       surface_distance_m=round(distance, 4))
+            return None
+        opening = self.rb.finger_opening()
+        slab = None
+        if release_settled and opening >= P.retract_open_min_m:
+            slab = len(self._pad_slab_points(R, p, opening))
+        why = ("release_unsettled" if not release_settled
+               else "fingers_not_open" if opening < P.retract_open_min_m
+               else "object_between_pads" if slab >= P.slab_min_points
+               else "step_budget" if steps_left < FINISH_SETTLE_STEPS + P.retract_steps_left else None)
+        if why is not None:
+            self.h.log("v9_p2_clear_view_retract", skipped=why, height_m=round(height, 4),
+                       surface_distance_m=round(distance, 4), slab_points=slab)
+            return {"skipped": why}
+        start = self.rb.steps
+        self.h.log("v9_p2_retract_start", height_m=round(height, 4), surface_distance_m=round(distance, 4),
+                   requested_m=P.retract_m, slab_points=slab)
+        hand_q = mat_to_quat_wxyz(R @ self.bridge.hand_to_site.T)    # the bridge's site_rotation, inverted
+        candidate = {"skill": "move_relative", "profile": "contact", "gripper": "keep",
+                     "xyz_m": [0.0, 0.0, P.retract_m], "quaternion_wxyz": [float(x) for x in hand_q]}
+        ok, reason, _ = self._contact(candidate, R, p + np.array([0.0, 0.0, P.retract_m]), None)
+        if config.on("standoff_relay"):
+            self._standoff_relay = None  # the hand left any certified standoff
+        rise = float(self.rb.eef_pose()[1][2] - p[2])
+        out = {"rise_m": _round(rise, 3), "steps": int(self.rb.steps - start), "result": reason}
+        self.h.log("v9_p2_clear_view_retract", **out, ok=bool(ok), height_m=round(height, 4),
+                   surface_distance_m=round(distance, 4))
+        return out
 
     def _thin_check(self):
         """P1 + F4 (spec B5, M1R finding 3): at a close of <= thin_gap_m the gap cannot tell empty from a thin object;
@@ -1711,6 +2939,10 @@ class ReHAMMotion:
             }
         except StageFailure as exc:
             self._log_flips(flips, exc.reason)
+            if config.on("limit_pin_escape"):
+                # v9 F9 (PLAN 1.6): the pin fields of the run_timed detail at the top level (a copy; exc.info as is
+                # if the helper fails)
+                return False, exc.reason, switch_safe(self.h, _promote_pin_fields, exc.info, fallback=exc.info)
             return False, exc.reason, exc.info
         except EpisodeStopped:
             try:  # F5 logging only (flips is empty otherwise); it must never replace the episode end
@@ -1773,6 +3005,13 @@ class ReHAMMotion:
         ok, why, detail = False, "target_exceeds_profile_envelope", {}
         saved_stop = self._obstacle_stop
         first_stop = None
+        # v9 F7 (PLAN step 1 'Candidate loop', hygiene M2, DECISIONS D36): a 0-action robot_self_collision no longer ends
+        # the loop; the first one is kept and returned if every later alternative also fails in place (for any reason).
+        f7_on = config.on("self_collision_escape")
+        f7_kept, f7_after, f7_left = None, [], 0
+        if f7_on:
+            f7_left = sum(1 if prof == "transit" else len(list(rows))
+                          for prof, rows in groupby(valid, key=lambda row: row[1]["profile"]))
         for profile, alternatives in groupby(valid, key=lambda row: row[1]["profile"]):
             group = list(alternatives)
             if profile == "transit":
@@ -1785,9 +3024,15 @@ class ReHAMMotion:
                         self._episode_end_cut(group[0][0] if end is None or end is last_end
                                               else getattr(end, "v3_index", group[0][0]))
                     raise
+                if f7_on:
+                    f7_left -= 1
+                    f7_kept, f7_after = self._f7_escalation(f7_kept, f7_after, f7_left, group[0][0], profile, ok,
+                                                            why, detail, start)
             else:
                 for i, c, R, p in group:
                     self._obstacle_stop = saved_stop
+                    if config.wrist_mode():
+                        self._wrist_candidate = i
                     try:
                         ok, why, detail = self._contact(c, R, p, segment["object"])
                     except EpisodeStopped:
@@ -1801,13 +3046,25 @@ class ReHAMMotion:
                     detail["candidate"] = i
                     if not ok and self.rb.steps == start and self._obstacle_stop is not None and first_stop is None:
                         first_stop = self._obstacle_stop
-                    if ok or self.rb.steps != start or why == "robot_self_collision":
+                    if f7_on:
+                        f7_left -= 1
+                        f7_kept, f7_after = self._f7_escalation(f7_kept, f7_after, f7_left, i, profile, ok, why,
+                                                                detail, start)
+                    if ok or self.rb.steps != start or (why == "robot_self_collision" and not f7_on):
                         break
-            if ok or self.rb.steps != start or why == "robot_self_collision":
+            if ok or self.rb.steps != start or (why == "robot_self_collision" and not f7_on):
                 break
         if not ok and self.rb.steps == start and self._obstacle_stop is None and first_stop is not None:
             self._obstacle_stop = first_stop
+        if f7_on and not ok and self.rb.steps == start and f7_kept is not None and f7_after:
+            # v9 F7 (DECISIONS D36): every alternative after the kept self refusal failed in place, for another reason
+            # or for self collision too; the agent gets the FIRST self refusal (with its escape fields), the last
+            # alternative's reason and every alternative tried with its self_stop
+            why, detail = f7_kept[0], dict(f7_kept[1], self_escalated_reason=why, self_escalated_candidates=f7_after)
         result = dict(ok=ok, reason=why, actions=self.rb.steps - start, **detail)
+        if f7_on and why == "robot_self_collision":
+            switch_log(self.h, "v9_f7_feedback", decision="info", candidate=result.get("candidate"),
+                       **{k: result[k] for k in F7_FEEDBACK_KEYS if k in result})
         if targets is not None:
             if config.on("thin_attach") and (thin := self._thin_check()) is not None:
                 result["thin_check"] = thin
@@ -1929,6 +3186,29 @@ def _settle_review_p1(motion, last_open):
     return out
 
 
+def _settle_review_p2(motion):
+    """P2 finish_settle_review addition, computed on the settled views the agent is sent: only for a closed hand that
+    holds something (Stage-1 verification: after grip_lost the pad cluster could report a nearby object)."""
+    if motion.gripper_command == "close" and motion.holds_object():
+        return {"held_object_lowest_z_above_table_m": motion.held_object_lowest()}
+    return {}
+
+
+# P2: the structured checklist of every finish_settle_review (general physical relations; no task knowledge). The lift
+# clearance applies only to objects the task leaves lifted or held (Stage-1 verification B2); the inventory counts the
+# objects seen earlier in the episode too.
+FINISH_CHECKLIST = (
+    "inventory: no object the task names or matches remains outside its goal, or, when the task gives a number, "
+    "that many are in it; count one seen earlier in the episode that no view shows now (an object out of view is "
+    "unverified)",
+    "full seating: each placed object rests fully in or on its goal support, not on a rim or wall, not overhanging a "
+    "plate or edge, and not stacked on an unrelated object",
+    "clearance and release: an object the task leaves lifted or held has its whole lowest point >= "
+    f"{config.P_FINISH_REVIEW.lift_clear_m:.2f} m above the support it left; a placed object is released with the "
+    "open gripper retracted clear of it",
+)
+
+
 def _close_cut_segment(h, motion, protocol, meta, start):
     """v9 logging: close the segment the episode end cut (EpisodeStopped from a robot step) with v3_segment_end, reason
     episode_end. The environment executed the action in flight before it stopped, so the step and the action count
@@ -1968,6 +3248,9 @@ def run_reham(h: ReHAMHarness, left_fr=None, right_fr=None, wrist_fr=None) -> st
     anchors = deque(maxlen=config.P_PROTOCOL_FEEDBACK.anchors_max)
     last_open = None
     settle_p1 = False
+    # v9 P2: clear-view retract and checklist on a tentative finish; whole-object height on the settled views
+    p2 = config.on("finish_review")
+    release_settled = True
 
     while h.max_wall_s is None or h.elapsed() < h.max_wall_s:
         if h.astra.calls:
@@ -1980,7 +3263,10 @@ def run_reham(h: ReHAMHarness, left_fr=None, right_fr=None, wrist_fr=None) -> st
         motion.observe(left_fr, right_fr, wrist_fr)
         if settle_p1:
             settle_p1 = False
-            if extra := _settle_review_p1(motion, last_open):
+            extra = _settle_review_p1(motion, last_open) if p1 else {}
+            if p2:
+                extra.update(_settle_review_p2(motion))
+            if extra:
                 feedback = {**feedback, **extra}
                 h.log("v9_p1_settle_review", **extra)
         for item in tools:
@@ -2035,7 +3321,19 @@ def run_reham(h: ReHAMHarness, left_fr=None, right_fr=None, wrist_fr=None) -> st
                     or not hasattr(h.rb, "step_hold") or h.rb.steps >= max_steps):
                 h.finished = True
                 return "finished"
-            held = h.rb.step_hold(min(FINISH_SETTLE_STEPS, max_steps - h.rb.steps))
+            retract = None
+            if p2:
+                # P2: rise clear of a released object before the settle hold, so the review views see the scene
+                retract = motion.clear_view_retract(max_steps - h.rb.steps, release_settled)
+                if h.rb.steps >= max_steps:
+                    h.finished = True
+                    return "finished"
+            hold_lost = None
+            if p2:
+                # P2 (P2-3): the hold reads the fingers every step, so a thin hold that slips is released before review
+                held, hold_lost = motion.settle_hold(min(FINISH_SETTLE_STEPS, max_steps - h.rb.steps))
+            else:
+                held = h.rb.step_hold(min(FINISH_SETTLE_STEPS, max_steps - h.rb.steps))
             if h.rb.steps >= max_steps:
                 h.finished = True
                 return "finished"
@@ -2052,8 +3350,15 @@ def run_reham(h: ReHAMHarness, left_fr=None, right_fr=None, wrist_fr=None) -> st
                     "or return status=finish again to confirm completion."
                 ),
             }
+            if p2:
+                if retract is not None:
+                    feedback["clear_view_retract"] = retract
+                if hold_lost is not None:
+                    # the thin hold's fingers went back to their closed stop during the hold: the hand holds nothing
+                    feedback["thin_grip_lost_during_hold"] = hold_lost
+                feedback["checklist"] = list(FINISH_CHECKLIST)
             h.log("v3_finish_settle_review", queue=queue, feedback=feedback)
-            settle_p1 = p1
+            settle_p1 = p1 or p2
             continue
         if status == "measure":
             # P1 (spec A5): the harness's visual table estimate and the grip-site position for a point's local_geometry
@@ -2114,6 +3419,8 @@ def run_reham(h: ReHAMHarness, left_fr=None, right_fr=None, wrist_fr=None) -> st
                 last_grasp = segment["object"]
             if action["gripper"] == "open":
                 last_release, last_grasp = last_grasp, None
+            if p2 and action["skill"] == "set_gripper":
+                release_settled = action["gripper"] != "open" or bool(result["ok"])
             evidence = dict(result, measured_pose_wxyz=pose, measured_gap_mm=gap)
             entry = {
                 "step": h.rb.steps,
